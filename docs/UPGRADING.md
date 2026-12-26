@@ -30,6 +30,10 @@
   `TestSuite` has the field `remote` for it, which is `None` for all others.
 - **`reporter::stream::LineEncoder` and `reporter::blob::decode_line`** (feature `shards`)
   turn a reporter's event into a line of JSON and back.
+- **`StepTracer::open` is told of every step**, assertions and other steps that run no body
+  among them. `TracedStep::nests` tells those apart, and `subtitle` has the locator, for a
+  host that records them itself to leave them out.
+- **A negated assertion that fails says `Expected: not ...`.**
 - **`JsFrontend::with_load_report`** times each module as test files are loaded, and
   `load_report` has the result by file, package and module.
 - **Workers are off** until `Builder::workers` says how many there may be. See

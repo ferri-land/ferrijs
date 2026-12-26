@@ -129,7 +129,8 @@ impl ExpectFn {
     let not = if self.is_not { ".not" } else { "" };
     let prefix = self.message.as_ref().map_or_default(|m| format!("{m}: "));
     let title = format!("{prefix}expect(fn){not}.toThrow() failed");
-    let body = format!("Expected: {expected_desc}\nReceived: {received_desc}");
+    let not_word = if self.is_not { "not " } else { "" };
+    let body = format!("Expected: {not_word}{expected_desc}\nReceived: {received_desc}");
     let failure = AssertionFailure::new(title, Some(body)).with_details(crate::MatcherDetails {
       name: "toThrow".to_owned(),
       pass: self.is_not,

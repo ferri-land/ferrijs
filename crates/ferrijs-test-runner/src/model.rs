@@ -1087,7 +1087,11 @@ impl TestInfo {
     parent_step_id: Option<&str>,
     location: Option<StepLocation>,
   ) -> StepHandle {
-    let mut handle = self.open_step(title, category, parent_step_id, location, StepDetails::default());
+    let details = StepDetails {
+      nests: true,
+      ..StepDetails::default()
+    };
+    let mut handle = self.open_step(title, category, parent_step_id, location, details);
     lock(&self.open_steps).held.push((handle.step_id.clone(), handle.start));
     handle.held_in = Some(Arc::clone(&self.open_steps));
     handle
@@ -1133,18 +1137,16 @@ impl TestInfo {
       )));
     }
 
-    let trace_span = if details.untraced {
-      None
-    } else {
-      self.open_step_span(
-        &step_id,
-        &title,
-        &category,
-        parent_step_id,
-        Duration::ZERO,
-        location.as_ref(),
-      )
-    };
+    let trace_span = self.open_step_span(&TracedStep {
+      step_id: &step_id,
+      title: &title,
+      category: &category,
+      parent_step_id,
+      backdate: Duration::ZERO,
+      location: location.as_ref(),
+      nests: details.nests,
+      subtitle: details.subtitle.as_deref(),
+    });
     StepHandle {
       step_id,
       title,
@@ -1206,7 +1208,17 @@ impl TestInfo {
       )));
     }
 
-    if let Some(span) = self.open_step_span(&step_id, &title, &category, None, duration, None) {
+    let traced = TracedStep {
+      step_id: &step_id,
+      title: &title,
+      category: &category,
+      parent_step_id: None,
+      backdate: duration,
+      location: None,
+      nests: true,
+      subtitle: None,
+    };
+    if let Some(span) = self.open_step_span(&traced) {
       span.close(error.clone());
     }
 
@@ -1231,30 +1243,14 @@ impl TestInfo {
   }
 
   /// Mirror a starting step into the host's [`StepTracer`], when one is
-  /// installed. `backdate` shifts the span's start into the past, for a
-  /// step recorded after it ran ([`Self::record_step`]).
-  fn open_step_span(
-    &self,
-    step_id: &str,
-    title: &str,
-    category: &StepCategory,
-    parent_step_id: Option<&str>,
-    backdate: Duration,
-    location: Option<&StepLocation>,
-  ) -> Option<Box<dyn StepSpan>> {
+  /// installed.
+  fn open_step_span(&self, step: &TracedStep<'_>) -> Option<Box<dyn StepSpan>> {
     let tracer = self
       .step_tracer
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner)
       .clone()?;
-    tracer.open(&TracedStep {
-      step_id,
-      title,
-      category,
-      parent_step_id,
-      backdate,
-      location,
-    })
+    tracer.open(step)
   }
 }
 
@@ -1281,6 +1277,11 @@ pub struct TracedStep<'a> {
   /// How long ago the step started, for one recorded after it ran.
   pub backdate: Duration,
   pub location: Option<&'a StepLocation>,
+  /// Whether it runs a body, whose steps belong under it. An assertion or a call of the
+  /// host's does not, and a host that records those itself has nothing to open for it.
+  pub nests: bool,
+  /// What the step is about, such as the locator of an assertion.
+  pub subtitle: Option<&'a str>,
 }
 
 /// Source location of a step (`file` + 1-based `line`), e.g. the BDD
@@ -1372,8 +1373,7 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl TestInfo {
   /// Open a step now. `nests` says whether steps opened while it is open
   /// belong under it: true for one that runs a body, false for a leaf
-  /// (see `OpenSteps::leaves`). A leaf is not mirrored into the trace,
-  /// which records the browser call or the assertion itself.
+  /// (see `OpenSteps::leaves`).
   ///
   /// The one place a step's parent, location and title path are decided,
   /// for every host and for the runner's own action observer.
@@ -1397,7 +1397,7 @@ impl TestInfo {
     let details = StepDetails {
       subtitle: spec.options.subtitle,
       params: spec.options.params,
-      untraced: !nests,
+      nests,
     };
     let mut title_path = Vec::new();
     if nests {
@@ -1604,8 +1604,8 @@ static STEP_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 struct StepDetails {
   subtitle: Option<String>,
   params: Option<crate::step::StepParams>,
-  /// Keep the step out of the trace.
-  untraced: bool,
+  /// See [`TracedStep::nests`].
+  nests: bool,
 }
 
 /// Handle to an in-progress step. Must be completed via `end()`.
@@ -2701,6 +2701,54 @@ mod tests {
       .map(|suite| suite.tests[0].id.file.clone())
       .collect();
     assert_eq!(files, added);
+  }
+
+  /// Which of a test's steps the trace of the host has.
+  #[derive(Default)]
+  struct Told(Arc<std::sync::Mutex<Vec<String>>>);
+
+  struct Span(Arc<std::sync::Mutex<Vec<String>>>, String);
+
+  impl StepTracer for Told {
+    fn open(&self, step: &TracedStep<'_>) -> Option<Box<dyn StepSpan>> {
+      let about = step.subtitle.unwrap_or_default();
+      lock(&self.0).push(format!("{} nests={} {about}", step.title, step.nests));
+      Some(Box::new(Span(Arc::clone(&self.0), step.title.to_owned())))
+    }
+  }
+
+  impl StepSpan for Span {
+    fn close(self: Box<Self>, error: Option<String>) {
+      lock(&self.0).push(format!("{} ended {}", self.1, error.unwrap_or_default()));
+    }
+  }
+
+  /// A failed assertion is where a viewer opens the trace.
+  #[tokio::test]
+  async fn the_trace_is_told_of_assertions_too() {
+    let info = TestInfo::new_anonymous();
+    let told = Told::default();
+    let lines = Arc::clone(&told.0);
+    *lock(&info.step_tracer) = Some(Arc::new(told));
+    let _hook = info.begin_step("beforeEach", StepCategory::Hook).await;
+    let mut spec = crate::step::StepSpec::new("toBe".to_owned());
+    spec.options.subtitle = Some("getByText('q')".to_owned());
+    let failed = info.open_step_now(spec, false).step_id;
+    let outcome = crate::step::StepOutcome {
+      status: StepStatus::Failed,
+      error: Some("no".to_owned()),
+      annotations: Vec::new(),
+    };
+    info.close_step_now(&failed, outcome);
+    let lines = lock(&lines).clone();
+    assert_eq!(
+      lines,
+      [
+        "beforeEach nests=true ",
+        "toBe nests=false getByText('q')",
+        "toBe ended no"
+      ]
+    );
   }
 
   #[test]

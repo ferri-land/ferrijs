@@ -34,7 +34,9 @@ pub fn format_failure(
   let not = if is_not { ".not" } else { "" };
   let prefix = prefix.map_or_default(|m| format!("{m}: "));
   let message = format!("{prefix}expect(value){not}.{method}() failed");
-  let summary_diff = format!("Expected: {expected}\nReceived: {received}");
+  // Both are the same more often than not where it is negated, which read as a pass.
+  let not_word = if is_not { "not " } else { "" };
+  let summary_diff = format!("Expected: {not_word}{expected}\nReceived: {received}");
   let body = match rich_diff {
     Some(d) => format!("{summary_diff}\n\nDiff:\n{d}"),
     None => summary_diff,
@@ -944,6 +946,19 @@ mod tests {
     ok(expect_value(json!([1])).to_be_instance_of("Array", None));
     ok(expect_value(json!("x")).to_be_instance_of("String", None));
     err(expect_value(json!(1)).to_be_instance_of("String", None));
+  }
+
+  /// What was not to be is what was received, which without the word reads as a pass.
+  #[test]
+  fn a_negated_failure_says_what_was_not_expected() {
+    let body = |result: Result<(), AssertionFailure>| result.expect_err("fails").diff.expect("a body");
+    let same = body(expect_value(json!("q")).not().to_be(&json!("q")));
+    assert!(
+      same.starts_with("Expected: not ") && same.contains("\nReceived: "),
+      "{same}"
+    );
+    let other = body(expect_value(json!("q")).to_be(&json!("p")));
+    assert!(other.starts_with("Expected: ") && !other.contains("not "), "{other}");
   }
 
   #[test]
