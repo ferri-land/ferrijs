@@ -278,7 +278,7 @@ async fn run(realm: &Runtime, entry: Entry, loader: Option<Loader>, events: &Eve
 
 async fn run_script(realm: &Runtime, source: &str) -> Result<(), ScriptError> {
   realm.with_sync(|ctx| name(ctx, Path::new(EVAL))).await??;
-  let run = realm.eval_script(source, &[], RunOptions::default().until_idle());
+  let run = realm.eval_program(source, &[], RunOptions::default().until_idle());
   run.await.result.map(drop)
 }
 

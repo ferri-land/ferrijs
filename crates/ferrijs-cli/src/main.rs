@@ -354,16 +354,31 @@ async fn run_file_with(file: PathBuf, args: Vec<String>, realm: &Realm, stream: 
       ));
     }
     rt.eval_module(&module, &args, RunOptions::default().until_idle()).await
+  } else if realm.strict {
+    run_source(&rt, realm, &source, &args).await
   } else {
-    if !realm.strict {
-      rt.with_sync(move |ctx| ferrijs::program::name_script(ctx, &file))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
-    }
-    rt.eval_script(&source, &args, RunOptions::default().until_idle()).await
+    rt.with_sync(move |ctx| ferrijs::program::name_script(ctx, &file))
+      .await
+      .map_err(|e| e.to_string())?
+      .map_err(|e| e.to_string())?;
+    run_source(&rt, realm, &source, &args).await
   };
   Ok((rt, run))
+}
+
+/// Run what is no module: as Node does, or in strict mode where all else is strict too.
+async fn run_source(
+  rt: &Runtime,
+  realm: &Realm,
+  source: &str,
+  args: &[serde_json::Value],
+) -> ferrijs::Run<serde_json::Value> {
+  let options = RunOptions::default().until_idle();
+  if realm.strict {
+    rt.eval_script(source, args, options).await
+  } else {
+    rt.eval_program(source, args, options).await
+  }
 }
 
 /// End a program that ran to its end as Node does: its `exit` listeners hear
@@ -564,7 +579,7 @@ async fn async_main(cli: Cli, stamp: &dyn Fn(&str)) -> ExitCode {
     Command::Eval { source, realm } => match realm.runtime(std::env::current_dir().unwrap_or_default()).await {
       Ok(rt) => {
         stamp("realm built");
-        let r = rt.eval_script(&source, &[], RunOptions::default().until_idle()).await;
+        let r = run_source(&rt, &realm, &source, &[]).await;
         stamp("script evaluated");
         Ok((rt, r))
       },

@@ -57,11 +57,29 @@ async fn it_runs_tells_and_ends() {
   );
 }
 
+/// Source is run as Node runs it, and code that wants strict mode says so.
+#[tokio::test]
+async fn its_source_is_in_sloppy_mode() {
+  let source = "return [await all(`count = 2; require('worker_threads').parentPort.postMessage([count, (function () { return this === undefined })()])`),
+     await all(`'use strict'; count = 2`)]";
+  assert_eq!(
+    eval(source).await,
+    json!([
+      [["online", null], ["message", [2, false]], ["exit", 0]],
+      [
+        ["online", null],
+        ["error", "ReferenceError: count is not defined"],
+        ["exit", 1]
+      ]
+    ])
+  );
+}
+
 /// Whether it is busy, waits, or has nothing to do.
 #[tokio::test]
 async fn it_can_be_ended_whatever_it_does() {
   let source = "const ended = []; for (const source of ['while (true);', 'setInterval(() => {}, 1000)',
-       'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0)', 'await_ = new Promise(() => {}); setInterval(() => {}, 9)']) {
+       'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0)', 'new Promise(() => {}).then(() => 1); setInterval(() => {}, 9)']) {
        const worker = new Worker(source, { eval: true }); await once(worker, 'online'); ended.push(await worker.terminate()) }
      return ended";
   let began = Instant::now();

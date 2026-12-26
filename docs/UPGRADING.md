@@ -239,6 +239,9 @@
   be `SELF_SIGNED_CERT_IN_CHAIN`, `UNABLE_TO_GET_ISSUER_CERT_LOCALLY` or
   `INVALID_PURPOSE`.
 - **`createRequire`** takes a file URL or an absolute path and nothing else.
+- **`ferrijs run` and `ferrijs eval`** run a script that is no module in sloppy mode, as
+  Node does, unless it says `'use strict'` or `--strict` is given. `Runtime::eval_program`
+  is the same for a host. `eval_script` is as strict as it was.
 - **`require` loads ES modules** from disk, and packages that have nothing else, as Node
   does: the answer is the module's namespace, with `__esModule` where it has a default
   export. What such a module imports is found in `node_modules`, `CommonJS` files

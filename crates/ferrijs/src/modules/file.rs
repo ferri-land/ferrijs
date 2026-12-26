@@ -290,7 +290,7 @@ mod tests {
 
   fn mk_root() -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let root = std::fs::canonicalize(tmp.path()).expect("canonical");
+    let root = dunce::canonicalize(tmp.path()).expect("canonical");
     (tmp, root)
   }
 

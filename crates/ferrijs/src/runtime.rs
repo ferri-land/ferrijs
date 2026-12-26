@@ -1862,6 +1862,26 @@ impl Runtime {
     self.redact_run(run)
   }
 
+  /// [`Self::eval_script`] for a program that was written for Node: without strict mode,
+  /// unless it asks for that itself. An assignment to a name nobody declared makes a
+  /// global, for one. It is compiled anew each time.
+  pub async fn eval_program(
+    &self,
+    source: &str,
+    args: &[serde_json::Value],
+    options: RunOptions,
+  ) -> Run<serde_json::Value> {
+    let source = source.to_string();
+    let args = args.to_vec();
+    let run = self
+      .run(
+        options,
+        Box::new(move |ctx| Box::pin(async move { evaluate(&ctx, &source, &args, false).await })),
+      )
+      .await;
+    self.redact_run(run)
+  }
+
   /// Evaluate a precompiled ES module with `args` bound as the `args`
   /// global. A module cannot use top-level `return`, so the run's value
   /// is the module's `default` export (`null` when it has none). Error
@@ -1998,15 +2018,30 @@ impl Runtime {
 /// # Errors
 ///
 /// The script's own failure, positioned in the user's source.
-#[allow(unsafe_code)]
 pub async fn script_body(
   ctx: &Ctx<'_>,
   source: &str,
   args: &[serde_json::Value],
 ) -> Result<serde_json::Value, ScriptError> {
+  evaluate(ctx, source, args, true).await
+}
+
+/// [`script_body`], or the same without strict mode, which is not kept for another run.
+#[allow(unsafe_code)]
+async fn evaluate(
+  ctx: &Ctx<'_>,
+  source: &str,
+  args: &[serde_json::Value],
+  is_strict: bool,
+) -> Result<serde_json::Value, ScriptError> {
   install_args(ctx, args)?;
   let caught = |e| ScriptError::from_caught_offset(ctx, rquickjs::CaughtError::from_error(ctx, e), source, 1);
-  let body = if let Some(f) = crate::script_cache::get(ctx, source) {
+  let known = if is_strict {
+    crate::script_cache::get(ctx, source)
+  } else {
+    None
+  };
+  let body = if let Some(f) = known {
     f
   } else {
     // One line of wrapper before the user's source, so a reported
@@ -2021,8 +2056,12 @@ pub async fn script_body(
     wrapped.push_str(head);
     wrapped.push_str(source);
     wrapped.push_str("\n})");
-    let f: rquickjs::Function<'_> = ctx.eval(wrapped.as_bytes()).map_err(caught)?;
-    crate::script_cache::put(ctx, source, &f);
+    let mut options = rquickjs::context::EvalOptions::default();
+    options.strict = is_strict;
+    let f: rquickjs::Function<'_> = ctx.eval_with_options(wrapped.as_bytes(), options).map_err(caught)?;
+    if is_strict {
+      crate::script_cache::put(ctx, source, &f);
+    }
     f
   };
   // Call the zero-argument wrapper directly via `JS_Call` so synchronous
