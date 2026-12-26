@@ -193,3 +193,29 @@ async fn a_host_says_where_screenshots_are() {
   assert_eq!(Box::pin(runner.run(builder.build())).await, exit::PASSED);
   assert_eq!(*seen.lock().unwrap(), [Some("shots/{arg}{ext}".to_owned()), None]);
 }
+
+/// A name that is wrong, or a config that was not found, is not to look like a pass.
+#[tokio::test]
+async fn a_project_that_there_is_not_is_refused() {
+  let dir = tempfile::tempdir().unwrap();
+  let ran = Ran::default();
+  let ask = async |own: Option<&str>, wanted: &str| {
+    let config = TestConfig {
+      name: own.map(str::to_owned),
+      ..config(dir.path())
+    };
+    let overrides = CliOverrides {
+      project_filter: vec![wanted.to_owned()],
+      ..CliOverrides::default()
+    };
+    let runner = TestRunner::new(config.clone(), overrides.clone());
+    let is_listed = runner.list(&plan(&["one"], &ran, |_| 0)).is_ok();
+    let run = Box::pin(run(plan(&["one"], &ran, |_| 0), config, overrides, &ran));
+    let (code, ran) = run.await;
+    (code, ran.len(), is_listed)
+  };
+  assert_eq!(ask(None, "chromium").await, (exit::USAGE, 0, false));
+  assert_eq!(ask(None, "*").await, (exit::USAGE, 0, false));
+  assert_eq!(ask(Some("login"), "chromium").await, (exit::USAGE, 0, false));
+  assert_eq!(ask(Some("login"), "Login").await, (exit::PASSED, 1, true));
+}

@@ -1254,6 +1254,27 @@ impl TestRunner {
     Ok(scheduled.into_iter().filter_map(|idx| runs.get(idx).cloned()).collect())
   }
 
+  /// Refuse a `--project` where the config has none, unless it is the name of the config
+  /// itself. To run everything would look as if that project had passed.
+  fn check_project_names(&self) -> Result<(), String> {
+    let names = &self.overrides.project_filter;
+    if names.is_empty() || !self.config.projects.is_empty() {
+      return Ok(());
+    }
+    let own = ProjectConfig {
+      name: self.config.name.clone().unwrap_or_default(),
+      ..ProjectConfig::default()
+    };
+    if own.name.is_empty() {
+      let names: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
+      return Err(format!(
+        "Project(s) {} not found. The config has no projects.",
+        names.join(", ")
+      ));
+    }
+    select_projects(&[own], names, true).map(|_| ())
+  }
+
   /// Fail fast on a selection that cannot be what the caller meant: a
   /// `--test-id` naming no test of this corpus (an orchestrator's listing
   /// and this checkout disagree), or a `--shard-assignment` splitting a
@@ -1262,6 +1283,7 @@ impl TestRunner {
   /// # Errors
   /// The message naming what is wrong with the selection.
   pub fn validate_selection(&self, plan: &TestPlan) -> Result<(), String> {
+    self.check_project_names()?;
     if self.overrides.test_ids.is_empty() && self.overrides.shard_assignment.is_none() {
       return Ok(());
     }
@@ -1299,6 +1321,7 @@ impl TestRunner {
   /// # Errors
   /// When the project selection or the shard assignment is invalid.
   pub fn list(&self, plan: &TestPlan) -> Result<Vec<crate::listing::ListedTest>, String> {
+    self.check_project_names()?;
     let runs = self.scheduled_runs()?;
     // As the run plans them: a project others depend on runs whole, and
     // only when one of them has tests (see `dependents_of`).
