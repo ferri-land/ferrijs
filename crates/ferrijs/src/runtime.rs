@@ -819,9 +819,9 @@ struct RunGuard<'a> {
   runtime: &'a Runtime,
   /// The run's budget, when it has one.
   token: Option<crate::limits::ArmToken>,
-  cpu: Option<crate::limits::ArmToken>,
+  cpu: Option<crate::limits::CpuToken>,
   /// It has none, and nothing is to halt it.
-  is_unbounded: bool,
+  unbounded: Option<crate::limits::Begun>,
   /// Restores the realm's previous console capture when a per-run
   /// `RunOptions::console_sink` override ends.
   console_override: Option<crate::console_fmt::ConsoleOverrideGuard>,
@@ -839,8 +839,8 @@ impl RunGuard<'_> {
     if let Some(token) = self.cpu.take() {
       self.runtime.timeout.disarm_cpu(token);
     }
-    if std::mem::take(&mut self.is_unbounded) {
-      self.runtime.timeout.end_unbounded();
+    if let Some(begun) = self.unbounded.take() {
+      self.runtime.timeout.end_unbounded(begun);
     }
     self.console_override.take();
   }
@@ -1536,14 +1536,11 @@ impl Runtime {
       (None, None) => None,
     };
     let deadline = timeout.and_then(|limit| started.checked_add(limit.saturating_add(grace.unwrap_or_default())));
-    if deadline.is_none() {
-      self.timeout.begin_unbounded();
-    }
     let mut guard = RunGuard {
       runtime: self,
       token: deadline.map(|deadline| self.timeout.arm(deadline)),
       cpu: cpu.map(|limit| self.timeout.arm_cpu(limit)),
-      is_unbounded: deadline.is_none(),
+      unbounded: deadline.is_none().then(|| self.timeout.begin_unbounded()),
       console_override,
       pending: true,
     };

@@ -30,7 +30,7 @@ struct Realm {
   state: Arc<TimeoutState>,
   runtime: Runtime,
   /// The turn it was in at the last look, and since when that is known.
-  turn: u32,
+  turn: (u32, bool),
   since: Instant,
   /// How often it was late in that turn.
   late: u32,
@@ -58,7 +58,7 @@ impl Watched {
     REALMS.lock().unwrap_or_else(PoisonError::into_inner).push(Realm {
       state,
       runtime: Runtime(runtime),
-      turn: 0,
+      turn: (0, false),
       since: Instant::now(),
       late: 0,
     });

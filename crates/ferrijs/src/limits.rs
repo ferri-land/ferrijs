@@ -349,10 +349,9 @@ pub(crate) struct TimeoutState {
   stops: AtomicBool,
   /// The watchdog had to end what the handler could not, for good.
   is_cut: AtomicBool,
-  /// Runs in progress that have no budget, during which nothing is halted.
-  unbounded: AtomicU32,
-  /// Goes up each time the realm's loop is entered.
-  turn: AtomicU32,
+  turns: Turns,
+  /// Since when the host's own slot counts as a run.
+  host: std::sync::Mutex<Option<Begun>>,
   /// Goes up when the loop is entered and when it is left, so it is odd inside.
   inside: AtomicU32,
   /// The turn the interrupt handler saw last, and when it first saw it.
@@ -370,7 +369,74 @@ pub(crate) struct TimeoutState {
 
 /// The token an armed budget answers to; disarm with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ArmToken(u64);
+pub struct ArmToken(u64, Begun);
+
+/// The same for a budget of processor time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CpuToken(u64);
+
+/// The turn that a run was submitted in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Begun(u32);
+
+/// The turn that the realm's loop is in, and the runs around it.
+///
+/// Hosts begin and end runs from their own threads while the loop goes on, so all of it
+/// is one number that changes at once: the turn, how many runs there are, and how many of
+/// them there were when the turn began. What the turn does is one of those runs' for as
+/// long as any of them is there. One that is submitted later begins with a turn of its own.
+struct Turns(AtomicU64);
+
+/// The bits that a number of runs has.
+const RUNS: u32 = 20;
+const ONE_RUN: u64 = 1;
+const ONE_BEFORE: u64 = 1 << RUNS;
+const MOST_RUNS: u64 = ONE_BEFORE - 1;
+
+impl Turns {
+  const fn new() -> Self {
+    Self(AtomicU64::new(1 << (2 * RUNS)))
+  }
+
+  #[allow(clippy::cast_possible_truncation)] // What is left of it is 24 bits.
+  const fn turn(state: u64) -> u32 {
+    (state >> (2 * RUNS)) as u32
+  }
+
+  const fn before(state: u64) -> u64 {
+    state >> RUNS & MOST_RUNS
+  }
+
+  fn change(&self, change: impl Fn(u64) -> u64) {
+    let _ = self
+      .0
+      .try_update(Ordering::AcqRel, Ordering::Acquire, |state| Some(change(state)));
+  }
+
+  fn begin(&self) -> Begun {
+    Begun(Self::turn(self.0.fetch_add(ONE_RUN, Ordering::AcqRel)))
+  }
+
+  fn end(&self, begun: Begun) {
+    self.change(|state| {
+      let was_before = Self::turn(state) != begun.0 && Self::before(state) > 0;
+      state - ONE_RUN - if was_before { ONE_BEFORE } else { 0 }
+    });
+  }
+
+  fn next(&self) {
+    self.change(|state| {
+      let runs = state & MOST_RUNS;
+      (state >> (2 * RUNS)).wrapping_add(1) << (2 * RUNS) | runs << RUNS | runs
+    });
+  }
+
+  /// The turn, if it is nobody's.
+  fn left_behind(&self) -> Option<u32> {
+    let state = self.0.load(Ordering::Acquire);
+    (Self::before(state) == 0).then(|| Self::turn(state))
+  }
+}
 
 /// The token of the host's own slot ([`Deadline::arm`]), which a host
 /// re-arms and disarms without holding a token.
@@ -392,8 +458,8 @@ impl TimeoutState {
       timed_out: AtomicBool::new(false),
       stops: AtomicBool::new(false),
       is_cut: AtomicBool::new(false),
-      unbounded: AtomicU32::new(0),
-      turn: AtomicU32::new(2),
+      turns: Turns::new(),
+      host: std::sync::Mutex::new(None),
       inside: AtomicU32::new(0),
       seen_turn: AtomicU32::new(0),
       seen_at_ms: AtomicU64::new(0),
@@ -427,40 +493,46 @@ impl TimeoutState {
   /// Arm a budget ending at `deadline`; the returned token disarms it.
   pub fn arm(&self, deadline: Instant) -> ArmToken {
     let ms = self.deadline_ms(deadline);
+    let begun = self.turns.begin();
     if self.never_parks
       && self
         .fast_ms
         .compare_exchange(Self::DISARMED, ms, Ordering::Relaxed, Ordering::Relaxed)
         .is_ok()
     {
-      return ArmToken(FAST_TOKEN);
+      return ArmToken(FAST_TOKEN, begun);
     }
     let token = self.next_token.fetch_add(1, Ordering::Relaxed);
     let mut armed = self.armed();
     armed.push((token, ms, self.parked_ms()));
     self.recompute(&armed);
-    ArmToken(token)
+    ArmToken(token, begun)
   }
 
   pub fn disarm(&self, token: ArmToken) {
     if token.0 == FAST_TOKEN {
       self.fast_ms.store(Self::DISARMED, Ordering::Relaxed);
-      return;
+    } else {
+      self.remove(token.0);
     }
+    self.turns.end(token.1);
+  }
+
+  fn remove(&self, token: u64) {
     let mut armed = self.armed();
-    armed.retain(|(t, _, _)| *t != token.0);
+    armed.retain(|(t, _, _)| *t != token);
     self.recompute(&armed);
   }
 
   /// Allow what is submitted from here on `limit` of processor time, until the token is
   /// given to [`Self::disarm_cpu`].
-  pub fn arm_cpu(&self, limit: Duration) -> ArmToken {
+  pub fn arm_cpu(&self, limit: Duration) -> CpuToken {
     let token = self.next_token.fetch_add(1, Ordering::Relaxed);
     self.cpu.arm(token, limit);
-    ArmToken(token)
+    CpuToken(token)
   }
 
-  pub fn disarm_cpu(&self, token: ArmToken) {
+  pub fn disarm_cpu(&self, token: CpuToken) {
     self.cpu.disarm(token.0);
   }
 
@@ -482,10 +554,19 @@ impl TimeoutState {
     armed.retain(|(t, _, _)| *t != HOST_TOKEN);
     armed.push((HOST_TOKEN, self.deadline_ms(deadline), self.parked_ms()));
     self.recompute(&armed);
+    drop(armed);
+    self.host().get_or_insert_with(|| self.turns.begin());
   }
 
   pub fn disarm_host(&self) {
-    self.disarm(ArmToken(HOST_TOKEN));
+    self.remove(HOST_TOKEN);
+    if let Some(begun) = self.host().take() {
+      self.turns.end(begun);
+    }
+  }
+
+  fn host(&self) -> std::sync::MutexGuard<'_, Option<Begun>> {
+    self.host.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
   }
 
   fn parked_ms(&self) -> u64 {
@@ -495,22 +576,9 @@ impl TimeoutState {
     u64::try_from(self.clock.parked_now().as_millis()).unwrap_or(u64::MAX)
   }
 
-  /// Whether a run with a budget, or one without, is in progress.
-  fn has_run(&self) -> bool {
-    self.fast_ms.load(Ordering::Relaxed) != Self::DISARMED
-      || self.earliest_ms.load(Ordering::Relaxed) != Self::DISARMED
-      || self.unbounded.load(Ordering::Relaxed) != 0
-  }
-
   /// The realm's loop is entered, or starts on another job.
-  ///
-  /// Whose time the turn takes is settled here. A run that is submitted during a turn
-  /// begins with one of its own, so what spins in this one does not get its budget.
   pub fn next_turn(&self) {
-    // Written by the loop alone. The lowest bit says whether a run is in progress.
-    let turn = self.turn.load(Ordering::Relaxed);
-    let next = (turn | 1).wrapping_add(1) | u32::from(self.has_run());
-    self.turn.store(next, Ordering::Relaxed);
+    self.turns.next();
     self.cpu.next_turn();
   }
 
@@ -528,10 +596,11 @@ impl TimeoutState {
     self.inside.store(inside, Ordering::Relaxed);
   }
 
-  /// Which time inside its loop the realm is at, if it is.
-  pub fn inside(&self) -> Option<u32> {
+  /// Which time inside its loop the realm is at, if it is, and whether that is a run's. What
+  /// a run leaves behind has its time from the end of the run on.
+  pub fn inside(&self) -> Option<(u32, bool)> {
     let inside = self.inside.load(Ordering::Relaxed);
-    (inside % 2 == 1).then_some(inside)
+    (inside % 2 == 1).then(|| (inside, self.turns.left_behind().is_none()))
   }
 
   /// Whether the interpreter should have stopped, seen from another thread, when it is
@@ -541,17 +610,17 @@ impl TimeoutState {
       return true;
     }
     // A realm that a debugger may hold is left to the interrupt handler.
-    let is_left_behind = self.turn.load(Ordering::Relaxed) & 1 == 0;
+    let is_left_behind = self.turns.left_behind().is_some();
     is_left_behind && self.never_parks && u64::try_from(busy.as_millis()).unwrap_or(u64::MAX) >= self.turn_limit_ms
   }
 
-  /// A run without a budget begins.
-  pub fn begin_unbounded(&self) {
-    self.unbounded.fetch_add(1, Ordering::Relaxed);
+  /// A run without a budget begins, during which nothing is halted.
+  pub fn begin_unbounded(&self) -> Begun {
+    self.turns.begin()
   }
 
-  pub fn end_unbounded(&self) {
-    self.unbounded.fetch_sub(1, Ordering::Relaxed);
+  pub fn end_unbounded(&self, begun: Begun) {
+    self.turns.end(begun);
   }
 
   fn halt(&self) {
@@ -595,8 +664,10 @@ impl TimeoutState {
       self.cpu.passed.notify_waiters();
       return true;
     }
-    let turn = self.turn.load(Ordering::Relaxed);
-    if turn & 1 == 1 || self.turn_limit_ms == Self::DISARMED {
+    let Some(turn) = self.turns.left_behind() else {
+      return false;
+    };
+    if self.turn_limit_ms == Self::DISARMED {
       return false;
     }
     let elapsed = u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -836,6 +907,51 @@ mod tests {
     let clock: Arc<dyn PauseClock> = Arc::new(NeverParked);
     let out = run_within(&clock, Duration::from_millis(20), std::future::pending::<()>()).await;
     assert_eq!(out, Err(Timedout));
+  }
+
+  /// Whether what runs in this turn is halted soon.
+  fn is_halted(state: &TimeoutState) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(200) {
+      if state.halts() {
+        return true;
+      }
+      std::thread::sleep(Duration::from_millis(1));
+    }
+    false
+  }
+
+  fn turns() -> TimeoutState {
+    TimeoutState::new(Arc::new(NeverParked), Some(Duration::from_millis(10)))
+  }
+
+  /// A run answers while a turn that began with it goes on: a timer it left spins there. The
+  /// host hears of the answer later than that, and may have the next run ready at once.
+  #[test]
+  fn a_turn_has_no_budget_once_its_run_is_over() {
+    let far = || Instant::now() + Duration::from_mins(1);
+    let state = turns();
+    let run = state.arm(far());
+    state.next_turn();
+    assert!(!is_halted(&state), "the run is there");
+    state.disarm(run);
+    assert!(is_halted(&state), "nobody is");
+
+    let state = turns();
+    let run = state.arm(far());
+    state.next_turn();
+    let next = state.arm(far());
+    state.disarm(run);
+    assert!(is_halted(&state), "the next run lends nothing to a turn from before it");
+    state.disarm(next);
+
+    let state = turns();
+    let (run, other) = (state.arm(far()), state.arm(far()));
+    state.next_turn();
+    state.disarm(run);
+    assert!(!is_halted(&state), "another that was there from the start");
+    state.disarm(other);
+    assert!(is_halted(&state));
   }
 
   #[test]
