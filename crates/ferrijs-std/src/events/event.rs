@@ -62,9 +62,9 @@ impl<'js> Event<'js> {
   }
 }
 
-#[rquickjs::methods(rename_all = "camelCase")]
+#[rquickjs::methods(rename_all = "camelCase", enumerable)]
 impl<'js> Event<'js> {
-  #[qjs(constructor)]
+  #[qjs(constructor, length = 1)]
   fn new(ctx: Ctx<'js>, given: rquickjs::prelude::Rest<Value<'js>>) -> Result<Self> {
     let Some(kind) = given.0.first() else {
       return Err(check::missing(&ctx, &["type"]));
@@ -181,6 +181,7 @@ impl<'js> Event<'js> {
     Ok(())
   }
 
+  #[qjs(length = 1)]
   fn init_event(
     this: This<Class<'js, Self>>,
     ctx: Ctx<'js>,

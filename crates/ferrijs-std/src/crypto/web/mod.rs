@@ -34,7 +34,7 @@ use crate::utils::raw::Ref;
 #[derive(rquickjs::JsLifetime, rquickjs::class::Trace)]
 pub struct SubtleCrypto {}
 
-#[rquickjs::methods]
+#[rquickjs::methods(enumerable)]
 impl SubtleCrypto {
   #[qjs(constructor)]
   fn new(ctx: Ctx<'_>) -> Result<Self> {
@@ -52,7 +52,7 @@ impl SubtleCrypto {
 #[derive(rquickjs::JsLifetime, rquickjs::class::Trace)]
 struct Crypto {}
 
-#[rquickjs::methods]
+#[rquickjs::methods(enumerable)]
 impl Crypto {
   #[qjs(constructor)]
   fn new(ctx: Ctx<'_>) -> Result<Self> {

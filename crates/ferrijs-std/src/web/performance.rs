@@ -124,7 +124,7 @@ pub struct PerformanceEntry {
   facts: Facts,
 }
 
-#[rquickjs::methods]
+#[rquickjs::methods(enumerable)]
 impl PerformanceEntry {
   #[qjs(constructor)]
   fn new(ctx: Ctx<'_>) -> Result<Self> {
@@ -146,7 +146,7 @@ macro_rules! entry {
       detail: Value<'js>,
     }
 
-    #[rquickjs::methods(rename_all = "camelCase")]
+    #[rquickjs::methods(rename_all = "camelCase", enumerable)]
     impl<'js> $name<'js> {
       #[qjs(constructor)]
       $new
@@ -335,7 +335,7 @@ fn value_ctx<'a, 'js>(entry: &'a Buffered<'js>) -> &'a Ctx<'js> {
   entry.value.ctx()
 }
 
-#[rquickjs::methods(rename_all = "camelCase")]
+#[rquickjs::methods(rename_all = "camelCase", enumerable)]
 impl<'js> Performance<'js> {
   #[qjs(constructor)]
   fn new(ctx: Ctx<'js>) -> Result<Self> {
@@ -361,6 +361,7 @@ impl<'js> Performance<'js> {
   }
 
   /// `mark(name, { detail?, startTime? })`
+  #[qjs(length = 1)]
   fn mark(this: Itself<'js>, ctx: Ctx<'js>, name: Opt<Value<'js>>, options: Opt<Value<'js>>) -> Result<Value<'js>> {
     let mark = PerformanceMark::new(ctx.clone(), name, options)?;
     let facts = mark.facts.clone();
@@ -370,6 +371,7 @@ impl<'js> Performance<'js> {
 
   /// `measure(name, startMarkOrOptions?, endMark?)`, where the options have two of
   /// `start`, `end` and `duration` at most.
+  #[qjs(length = 1)]
   fn measure(
     this: Itself<'js>,
     ctx: Ctx<'js>,
@@ -441,6 +443,7 @@ impl<'js> Performance<'js> {
     chosen(&self.entries, |_| true)
   }
 
+  #[qjs(length = 1)]
   fn get_entries_by_name(
     this: Itself<'js>,
     ctx: Ctx<'js>,
@@ -458,6 +461,7 @@ impl<'js> Performance<'js> {
     }))
   }
 
+  #[qjs(length = 1)]
   fn get_entries_by_type(this: Itself<'js>, ctx: Ctx<'js>, kind: Opt<Value<'js>>) -> Result<Vec<Value<'js>>> {
     let kind = text_of(&ctx, kind, "type")?;
     Ok(chosen(&this.0.borrow().entries, |entry| entry.kind() == kind))

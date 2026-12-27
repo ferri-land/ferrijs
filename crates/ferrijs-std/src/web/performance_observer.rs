@@ -103,9 +103,9 @@ fn change(ctx: &Ctx<'_>, to: &str) -> rquickjs::Error {
   }
 }
 
-#[rquickjs::methods(rename_all = "camelCase")]
+#[rquickjs::methods(rename_all = "camelCase", enumerable)]
 impl<'js> PerformanceObserver<'js> {
-  #[qjs(constructor)]
+  #[qjs(constructor, length = 1)]
   fn new(ctx: Ctx<'js>, callback: Opt<Value<'js>>) -> Result<Self> {
     let callback = callback.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
     check::function(&ctx, &callback, "callback")?;
@@ -238,7 +238,7 @@ pub struct PerformanceObserverEntryList<'js> {
   entries: Vec<Buffered<'js>>,
 }
 
-#[rquickjs::methods(rename_all = "camelCase")]
+#[rquickjs::methods(rename_all = "camelCase", enumerable)]
 impl<'js> PerformanceObserverEntryList<'js> {
   #[qjs(constructor)]
   fn new(ctx: Ctx<'js>) -> Result<Self> {

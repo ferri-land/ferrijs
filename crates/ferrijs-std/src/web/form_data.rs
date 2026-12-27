@@ -157,7 +157,7 @@ impl FormDataJs {
   }
 }
 
-#[rquickjs::methods(rename_all = "camelCase")]
+#[rquickjs::methods(rename_all = "camelCase", enumerable)]
 impl FormDataJs {
   /// Spec: every platform object carries `Symbol.toStringTag`, so
   /// `Object.prototype.toString.call(x)` reads `[object FormData]`.

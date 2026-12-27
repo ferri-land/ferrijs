@@ -1,29 +1,83 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
+use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::events::{Event, Listeners, Wanted};
 use crate::exceptions::{DOMException, DOMExceptionName};
-use crate::utils::mc_oneshot;
+use crate::node::{check, coded};
+use crate::utils::instance::instance;
 use rquickjs::{
-  Array, Class, Ctx, Error, Exception, Function, JsLifetime, Result, Undefined, Value,
+  Class, Ctx, Error, FromJs, Function, JsIterator, JsLifetime, Object, Result, Value, WeakObject,
   atom::PredefinedAtom,
   class::{Trace, Tracer},
   function::OnceFn,
   prelude::{Opt, This},
 };
 
-#[derive(Clone)]
 #[rquickjs::class]
 pub struct AbortSignal<'js> {
   listeners: Listeners<'js>,
   pub aborted: bool,
   reason: Option<Value<'js>>,
-  pub sender: mc_oneshot::Sender<Value<'js>>,
   /// Rust-side abort notification holding NO JS values, so host
   /// futures can await abort without attaching a JS listener that captures a
   /// `Persistent<Object>` of the signal (which would form an uncollectable GC cycle).
   native_tx: Option<Arc<tokio::sync::watch::Sender<bool>>>,
+  joined: Option<Box<Joined<'js>>>,
+}
+
+/// What `AbortSignal.any` ties together.
+#[derive(Default)]
+struct Joined<'js> {
+  /// Which of the followers of another this one is.
+  id: u64,
+  /// The signals this one aborts with, of which none follows another.
+  sources: Vec<WeakObject<'js>>,
+  /// Those that abort with this one, the oldest first.
+  followers: BTreeMap<u64, Follower<'js>>,
+  /// With how many followers those that are gone are looked for.
+  sweep_at: usize,
+}
+
+/// A signal that lives as long as a server is followed by one for each request, so that it
+/// keeps only those that somebody would miss.
+enum Follower<'js> {
+  Seen(WeakObject<'js>),
+  /// Somebody listens to it, who may have nothing else of it.
+  Heard(Class<'js, AbortSignal<'js>>),
+}
+
+impl<'js> Follower<'js> {
+  fn signal(&self) -> Option<Class<'js, AbortSignal<'js>>> {
+    match self {
+      Self::Seen(signal) => signal.upgrade().and_then(|signal| Class::from_object(&signal)),
+      Self::Heard(signal) => Some(signal.clone()),
+    }
+  }
+}
+
+const FEW_FOLLOWERS: usize = 32;
+
+impl Joined<'_> {
+  fn sweep(&mut self) {
+    if self.followers.len() < self.sweep_at.max(FEW_FOLLOWERS) {
+      return;
+    }
+    self.followers.retain(|_, follower| match follower {
+      Follower::Seen(signal) => signal.upgrade().is_some(),
+      Follower::Heard(signal) => {
+        if !signal.borrow().listeners.has("abort")
+          && let Ok(seen) = signal.downgrade()
+        {
+          *follower = Follower::Seen(seen);
+        }
+        true
+      },
+    });
+    self.sweep_at = self.followers.len() * 2;
+  }
 }
 
 unsafe impl<'js> JsLifetime<'js> for AbortSignal<'js> {
@@ -36,47 +90,76 @@ impl<'js> Trace<'js> for AbortSignal<'js> {
       tracer.mark(reason);
     }
     self.listeners.trace(tracer);
-    self.sender.trace(tracer);
+    let Some(joined) = &self.joined else {
+      return;
+    };
+    for source in &joined.sources {
+      source.trace(tracer);
+    }
+    for follower in joined.followers.values() {
+      match follower {
+        Follower::Seen(signal) => signal.trace(tracer),
+        Follower::Heard(signal) => signal.trace(tracer),
+      }
+    }
   }
 }
 
 impl<'js> AbortSignal<'js> {
+  #[must_use]
+  pub fn new() -> Self {
+    Self {
+      listeners: Listeners::default(),
+      aborted: false,
+      reason: None,
+      native_tx: None,
+      joined: None,
+    }
+  }
+
   #[must_use]
   pub fn listeners(&self) -> Listeners<'js> {
     self.listeners.clone()
   }
 
   /// Have `callback` called, once, when it aborts.
-  pub fn on_abort(&self, callback: Function<'js>) {
+  pub fn on_abort(signal: &Class<'js, Self>, callback: Function<'js>) {
     let once = Wanted {
       once: true,
       always: true,
       ..Wanted::default()
     };
-    self.listeners.add("abort", callback.into_value(), once);
+    signal.borrow().listeners.add("abort", callback.into_value(), once);
+    Self::heard(signal);
   }
-}
 
-#[rquickjs::methods(rename_all = "camelCase")]
-impl<'js> AbortSignal<'js> {
-  #[qjs(constructor)]
-  #[must_use]
-  pub fn new() -> Self {
-    let (sender, _) = mc_oneshot::channel::<Value<'js>>();
-    Self {
-      listeners: Listeners::default(),
-      aborted: false,
-      reason: None,
-      sender,
-      native_tx: None,
+  /// Somebody listens to it now, so that the signals it follows have to keep it.
+  pub(crate) fn heard(signal: &Class<'js, Self>) {
+    for (id, source) in Self::sources(signal) {
+      if let Some(joined) = &mut source.borrow_mut().joined
+        && let Some(follower) = joined.followers.get_mut(&id)
+      {
+        *follower = Follower::Heard(signal.clone());
+      }
     }
+  }
+
+  /// Those it follows that are still there, with what it is known by to them.
+  fn sources(signal: &Class<'js, Self>) -> Vec<(u64, Class<'js, Self>)> {
+    let signal = signal.borrow();
+    let Some(joined) = &signal.joined else {
+      return Vec::new();
+    };
+    let there = joined.sources.iter().filter_map(WeakObject::upgrade);
+    there
+      .filter_map(|source| Some((joined.id, Class::from_object(&source)?)))
+      .collect()
   }
 
   /// Subscribe to this signal from Rust (`Send + Sync + 'static`)
   /// without retaining any JS value or creating a GC cycle. The receiver
   /// transitions `false -> true` when the signal aborts (or starts `true` if
   /// already aborted).
-  #[qjs(skip)]
   pub fn subscribe(&mut self) -> tokio::sync::watch::Receiver<bool> {
     if let Some(tx) = &self.native_tx {
       return tx.subscribe();
@@ -86,63 +169,164 @@ impl<'js> AbortSignal<'js> {
     rx
   }
 
-  #[qjs(get, rename = "onabort", enumerable)]
+  /// `AbortSignal.any(signals)`
+  ///
+  /// # Errors
+  ///
+  /// When the engine is out of memory.
+  pub fn any_of(ctx: &Ctx<'js>, signals: &[Class<'js, Self>]) -> Result<Class<'js, Self>> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    let mut made = Self::new();
+    if let Some(aborted) = signals.iter().find(|signal| signal.borrow().aborted) {
+      made.aborted = true;
+      made.reason.clone_from(&aborted.borrow().reason);
+      return Class::instance(ctx.clone(), made);
+    }
+    let mut sources: Vec<Class<'js, Self>> = Vec::with_capacity(signals.len());
+    for signal in signals {
+      let known = signal.borrow().joined.as_ref().map(|joined| !joined.sources.is_empty());
+      let own = if known == Some(true) {
+        Self::sources(signal).into_iter().map(|(_, source)| source).collect()
+      } else {
+        vec![signal.clone()]
+      };
+      for source in own {
+        if !sources.contains(&source) {
+          sources.push(source);
+        }
+      }
+    }
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    made.joined = Some(Box::new(Joined {
+      id,
+      sources: sources.iter().map(|source| source.downgrade()).collect::<Result<_>>()?,
+      ..Joined::default()
+    }));
+    let made = Class::instance(ctx.clone(), made)?;
+    for source in sources {
+      let follower = Follower::Seen(made.downgrade()?);
+      let mut source = source.borrow_mut();
+      let joined = source.joined.get_or_insert_default();
+      joined.sweep();
+      joined.followers.insert(id, follower);
+    }
+    Ok(made)
+  }
+
+  /// Abort it for `reason`, or an `AbortError`, and then those that follow it. All of them
+  /// have aborted by the time the first listener is told.
+  ///
+  /// # Errors
+  ///
+  /// When the engine is out of memory. What a listener throws is uncaught.
+  pub fn abort_for(signal: &Class<'js, Self>, reason: Option<Value<'js>>) -> Result<()> {
+    let ctx = signal.ctx();
+    if signal.borrow().aborted {
+      return Ok(());
+    }
+    let reason = match reason.filter(|reason| !reason.is_undefined()) {
+      Some(reason) => reason,
+      None => error(ctx, DOMExceptionName::AbortError, "This operation was aborted")?,
+    };
+    let followers = {
+      let mut signal = signal.borrow_mut();
+      signal.mark(&reason);
+      signal.joined.take().map(|joined| joined.followers)
+    };
+    let followers: Vec<_> = followers
+      .iter()
+      .flat_map(BTreeMap::values)
+      .filter_map(Follower::signal)
+      .filter(|follower| !follower.borrow().aborted)
+      .collect();
+    for follower in &followers {
+      for (id, source) in Self::sources(follower) {
+        if let Some(joined) = &mut source.borrow_mut().joined {
+          joined.followers.remove(&id);
+        }
+      }
+      follower.borrow_mut().mark(&reason);
+      follower.borrow_mut().joined = None;
+    }
+    Self::tell(signal)?;
+    followers.iter().try_for_each(Self::tell)
+  }
+
+  fn mark(&mut self, reason: &Value<'js>) {
+    self.aborted = true;
+    self.reason = Some(reason.clone());
+    if let Some(tx) = &self.native_tx {
+      let _ = tx.send(true);
+    }
+  }
+
+  fn tell(signal: &Class<'js, Self>) -> Result<()> {
+    let listeners = signal.borrow().listeners();
+    if !listeners.has("abort") {
+      return Ok(());
+    }
+    let ctx = signal.ctx();
+    let event = Class::instance(ctx.clone(), Event::trusted("abort"))?;
+    listeners.dispatch(ctx, signal.as_value(), &event)
+  }
+}
+
+/// The signals of any iterable.
+fn listed<'js>(ctx: &Ctx<'js>, signals: Option<Value<'js>>) -> Result<Vec<Class<'js, AbortSignal<'js>>>> {
+  let wrong = |message: &str| coded(ctx, "TypeError", "ERR_INVALID_ARG_TYPE", message);
+  let signals = signals.filter(|signals| {
+    let object = signals.as_object();
+    object.is_some_and(|object| object.contains_key(PredefinedAtom::SymbolIterator).unwrap_or(false))
+  });
+  let Some(signals) = signals else {
+    return Err(wrong("signals cannot be converted to sequence."));
+  };
+  let given = JsIterator::<Value<'js>>::from_js(ctx, signals)?;
+  let mut all = Vec::new();
+  for (index, signal) in given.enumerate() {
+    match instance(&signal?) {
+      Some(signal) => all.push(signal),
+      None => return Err(wrong(&format!("signals[{index}] is not of type AbortSignal."))),
+    }
+  }
+  Ok(all)
+}
+
+#[rquickjs::methods(rename_all = "camelCase", enumerable)]
+impl<'js> AbortSignal<'js> {
+  #[qjs(constructor)]
+  pub fn construct(ctx: Ctx<'js>) -> Result<Self> {
+    Err(coded(
+      &ctx,
+      "TypeError",
+      "ERR_ILLEGAL_CONSTRUCTOR",
+      "Illegal constructor",
+    ))
+  }
+
+  #[qjs(get, rename = "onabort")]
   #[must_use]
   pub fn get_on_abort(&self, ctx: Ctx<'js>) -> Value<'js> {
     self.listeners.handler("abort").unwrap_or_else(|| Value::new_null(ctx))
   }
 
   #[qjs(set, rename = "onabort")]
-  pub fn set_on_abort(&self, listener: Value<'js>) {
-    self.listeners.set_handler("abort", listener);
+  pub fn set_on_abort(this: This<Class<'js, Self>>, listener: Value<'js>) {
+    this.0.borrow().listeners.set_handler("abort", listener);
+    Self::heard(&this.0);
   }
 
   pub fn throw_if_aborted(&self, ctx: Ctx<'js>) -> Result<()> {
-    if self.aborted {
-      return Err(ctx.throw(self.reason.clone().unwrap_or_else(|| Undefined.into_value(ctx.clone()))));
+    match &self.reason {
+      Some(reason) if self.aborted => Err(ctx.throw(reason.clone())),
+      _ => Ok(()),
     }
-    Ok(())
   }
 
-  #[qjs(static)]
-  pub fn any(ctx: Ctx<'js>, signals: Array<'js>) -> Result<Class<'js, Self>> {
-    let mut new_signal = AbortSignal::new();
-
-    let mut signal_instances = Vec::with_capacity(signals.len());
-
-    for signal in signals.iter() {
-      let signal: Value<'_> = signal?;
-      let signal: Class<'_, AbortSignal<'_>> =
-        Class::from_value(&signal).map_err(|_| Exception::throw_type(&ctx, "Value is not an AbortSignal instance"))?;
-      let signal_borrow = signal.borrow();
-      if signal_borrow.aborted {
-        new_signal.aborted = true;
-        new_signal.reason.clone_from(&signal_borrow.reason);
-        let new_signal = Class::instance(ctx, new_signal)?;
-        return Ok(new_signal);
-      }
-      drop(signal_borrow);
-      signal_instances.push(signal);
-    }
-
-    let new_signal_instance = Class::instance(ctx.clone(), new_signal)?;
-    for signal in signal_instances {
-      let signal_instance_2 = new_signal_instance.clone();
-      let held = [signal_instance_2.into_value()];
-      let follow = crate::utils::native::native(&ctx, "", 1, &held, |call| {
-        let source: This<Class<'_, AbortSignal<'_>>> = This(Class::from_value(&call.this())?);
-        let follower: Class<'_, AbortSignal<'_>> = Class::from_value(&call.held(0))?;
-        if !follower.borrow().aborted {
-          let reason = source.borrow().reason();
-          follower.borrow_mut().reason = reason;
-          AbortSignal::send_aborted(This(follower), call.ctx().clone())?;
-        }
-        call.undefined()
-      })?;
-      signal.borrow().on_abort(follow);
-    }
-
-    Ok(new_signal_instance)
+  #[qjs(static, length = 1)]
+  pub fn any(ctx: Ctx<'js>, signals: Opt<Value<'js>>) -> Result<Class<'js, Self>> {
+    Self::any_of(&ctx, &listed(&ctx, signals.0)?)
   }
 
   #[qjs(get)]
@@ -157,91 +341,58 @@ impl<'js> AbortSignal<'js> {
     stringify!(AbortSignal)
   }
 
-  #[qjs(get)]
+  #[qjs(get, enumerable = false)]
   #[must_use]
   pub fn reason(&self) -> Option<Value<'js>> {
     self.reason.clone()
   }
 
-  #[qjs(set, rename = "reason")]
-  pub fn set_reason(&mut self, reason: Opt<Value<'js>>) {
-    match reason.0 {
-      Some(new_reason) if !new_reason.is_undefined() => self.reason.replace(new_reason),
-      _ => self.reason.take(),
-    };
-  }
-
-  #[qjs(skip)]
-  pub fn send_aborted(this: This<Class<'js, Self>>, ctx: Ctx<'js>) -> Result<()> {
-    let mut borrow = this.borrow_mut();
-    borrow.aborted = true;
-    let reason = get_reason_or_dom_exception(&ctx, borrow.reason.as_ref(), DOMExceptionName::AbortError)?;
-    borrow.reason = Some(reason.clone());
-    borrow.sender.send(reason);
-    if let Some(tx) = &borrow.native_tx {
-      let _ = tx.send(true);
-    }
-    drop(borrow);
-    let event = Class::instance(ctx.clone(), Event::trusted("abort"))?;
-    let listeners = this.borrow().listeners();
-    listeners.dispatch(&ctx, this.0.as_value(), &event)
-  }
-
   #[qjs(static)]
   pub fn abort(ctx: Ctx<'js>, reason: Opt<Value<'js>>) -> Result<Class<'js, Self>> {
-    let mut signal = Self::new();
-    signal.set_reason(reason);
-    let instance = Class::instance(ctx.clone(), signal)?;
-    Self::send_aborted(This(instance.clone()), ctx)?;
-    Ok(instance)
+    let signal = Class::instance(ctx, Self::new())?;
+    Self::abort_for(&signal, reason.0)?;
+    Ok(signal)
   }
 
-  #[qjs(static)]
-  pub fn timeout(ctx: Ctx<'js>, milliseconds: u64) -> Result<Class<'js, Self>> {
-    let timeout_error = get_reason_or_dom_exception(&ctx, None, DOMExceptionName::TimeoutError)?;
-
-    let signal = Self::new();
-    let signal_instance = Class::instance(ctx.clone(), signal)?;
-    let signal_instance2 = signal_instance.clone();
-
-    let cb = Function::new(
+  #[qjs(static, length = 1)]
+  pub fn timeout(ctx: Ctx<'js>, delay: Opt<Value<'js>>) -> Result<Class<'js, Self>> {
+    let delay = delay.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    let delay = check::between(&ctx, &delay, "delay", 0.0, f64::from(u32::MAX))?;
+    let signal = Class::instance(ctx.clone(), Self::new())?;
+    let aborting = signal.clone();
+    let abort = Function::new(
       ctx.clone(),
-      OnceFn::from(move |ctx| {
-        let mut borrow = signal_instance.borrow_mut();
-        borrow.set_reason(Opt(Some(timeout_error)));
-        drop(borrow);
-        Self::send_aborted(This(signal_instance), ctx)?;
+      OnceFn::from(move |ctx: Ctx<'js>| {
+        let message = "The operation was aborted due to timeout";
+        let reason = error(&ctx, DOMExceptionName::TimeoutError, message)?;
+        Self::abort_for(&aborting, Some(reason))?;
         Ok::<_, Error>(())
       }),
     )?;
 
     crate::background::spawn(&ctx, async move {
-      tokio::time::sleep(std::time::Duration::from_millis(milliseconds)).await;
-      if let Err(error) = cb.call::<_, ()>(()) {
-        crate::uncaught::report_error(cb.ctx(), &error);
+      tokio::time::sleep(std::time::Duration::from_secs_f64(delay / 1000.0)).await;
+      if let Err(error) = abort.call::<_, ()>(()) {
+        crate::uncaught::report_error(abort.ctx(), &error);
       }
     });
-
-    Ok(signal_instance2)
+    Ok(signal)
   }
 }
 
-fn get_reason_or_dom_exception<'js>(
-  ctx: &Ctx<'js>,
-  reason: Option<&Value<'js>>,
-  name: DOMExceptionName,
-) -> Result<Value<'js>> {
-  let reason = if let Some(reason) = reason {
-    reason.clone()
-  } else {
-    let message = match name {
-      DOMExceptionName::TimeoutError => "The operation was aborted due to timeout",
-      _ => "This operation was aborted",
-    };
-    let ex = DOMException::new_with_name(ctx, name, message.to_owned())?;
-    Class::instance(ctx.clone(), ex)?.into_value()
-  };
-  Ok(reason)
+fn error<'js>(ctx: &Ctx<'js>, name: DOMExceptionName, message: &str) -> Result<Value<'js>> {
+  let error = DOMException::new_with_name(ctx, name, message.to_owned())?;
+  Ok(Class::instance(ctx.clone(), error)?.into_value())
+}
+
+/// [`AbortSignal::heard`] of a target that got a listener, if it is a signal and the
+/// listener is told of its abort.
+pub(crate) fn listened_to(target: &Object<'_>, kind: &str) {
+  if kind == "abort"
+    && let Some(signal) = Class::<AbortSignal<'_>>::from_object(target)
+  {
+    AbortSignal::heard(&signal);
+  }
 }
 
 #[cfg(test)]
@@ -257,7 +408,7 @@ mod tests {
     test_async_with(|ctx| {
       crate::abort::init(&ctx).unwrap();
       Box::pin(async move {
-        let signal = AbortSignal::timeout(ctx, 5).unwrap();
+        let signal = AbortSignal::timeout(ctx.clone(), Opt(Some(Value::new_int(ctx, 5)))).unwrap();
 
         assert!(!signal.borrow().aborted());
 

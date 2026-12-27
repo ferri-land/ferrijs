@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::new_without_default)]
 use crate::utils::primordials::{BasePrimordials, Primordial};
-use rquickjs::{Class, Ctx, Result};
+use rquickjs::atom::PredefinedAtom;
+use rquickjs::{Class, Ctx, Object, Result};
 
 pub use self::{abort_controller::AbortController, abort_signal::AbortSignal};
 
@@ -11,6 +12,7 @@ mod abort_signal;
 mod passed;
 mod waiting;
 
+pub(crate) use abort_signal::listened_to;
 pub use passed::CallSignal;
 pub use waiting::Signal;
 
@@ -26,6 +28,9 @@ pub fn init(ctx: &Ctx<'_>) -> Result<()> {
     Class::<crate::events::EventTarget<'_>>::prototype(ctx)?,
   ) {
     prototype.set_prototype(Some(&target))?;
+    // As does the class itself.
+    let class: Object<'_> = prototype.get(PredefinedAtom::Constructor)?;
+    class.set_prototype(Some(&target.get(PredefinedAtom::Constructor)?))?;
   }
 
   Ok(())

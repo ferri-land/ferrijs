@@ -18,16 +18,13 @@ unsafe impl<'js> JsLifetime<'js> for AbortController<'js> {
   type Changed<'to> = AbortController<'to>;
 }
 
-#[rquickjs::methods]
+#[rquickjs::methods(enumerable)]
 impl<'js> AbortController<'js> {
   #[qjs(constructor)]
   pub fn new(ctx: Ctx<'js>) -> Result<Self> {
-    let signal = AbortSignal::new();
-
-    let abort_controller = Self {
-      signal: Class::instance(ctx, signal)?,
-    };
-    Ok(abort_controller)
+    Ok(Self {
+      signal: Class::instance(ctx, AbortSignal::new())?,
+    })
   }
 
   #[qjs(get)]
@@ -42,18 +39,8 @@ impl<'js> AbortController<'js> {
     stringify!(AbortController)
   }
 
-  pub fn abort(ctx: Ctx<'js>, this: This<Class<'js, Self>>, reason: Opt<Value<'js>>) -> Result<()> {
-    let instance = this.0.borrow();
-    let signal = instance.signal.clone();
-    let mut signal_borrow = signal.borrow_mut();
-    if signal_borrow.aborted {
-      //only once
-      return Ok(());
-    }
-    signal_borrow.set_reason(reason);
-    drop(signal_borrow);
-    AbortSignal::send_aborted(This(signal), ctx)?;
-
-    Ok(())
+  pub fn abort(this: This<Class<'js, Self>>, reason: Opt<Value<'js>>) -> Result<()> {
+    let signal = this.0.borrow().signal.clone();
+    AbortSignal::abort_for(&signal, reason.0)
   }
 }

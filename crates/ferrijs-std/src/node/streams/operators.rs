@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use rquickjs::{Array, Class, Ctx, Function, Object, Result, Value};
+use rquickjs::{Array, Ctx, Function, Object, Result, Value};
 
 use super::{K, from};
 use crate::abort::AbortSignal;
@@ -190,11 +190,11 @@ fn map<'js>(
   check::function(ctx, &function, "fn")?;
   let own = signal_of(ctx, given)?;
   let Limits { concurrency, most } = limits(ctx, given)?;
-  let sources = Array::new(ctx.clone())?;
-  if let Some(own) = own {
-    sources.set(0, own)?;
-  }
-  let signal: Object<'js> = Class::into_value(AbortSignal::any(ctx.clone(), sources)?).get()?;
+  let sources = own
+    .as_ref()
+    .and_then(|own| crate::utils::instance::instance(own.as_value()));
+  let signal = AbortSignal::any_of(ctx, sources.as_slice())?;
+  let signal: Object<'js> = signal.into_value().get()?;
   let within = ctx.clone();
   routine::generator(ctx, move |give| async move {
     let ctx = within;

@@ -200,7 +200,7 @@ unsafe impl<'js> rquickjs::JsLifetime<'js> for DecompressionStreamJs<'js> {
   type Changed<'to> = DecompressionStreamJs<'to>;
 }
 
-#[rquickjs::methods]
+#[rquickjs::methods(enumerable)]
 impl<'js> CompressionStreamJs<'js> {
   /// Spec: every platform object carries `Symbol.toStringTag`, so
   /// `Object.prototype.toString.call(x)` reads `[object CompressionStream]`.
@@ -230,7 +230,7 @@ impl<'js> CompressionStreamJs<'js> {
   }
 }
 
-#[rquickjs::methods]
+#[rquickjs::methods(enumerable)]
 impl<'js> DecompressionStreamJs<'js> {
   /// Spec: every platform object carries `Symbol.toStringTag`, so
   /// `Object.prototype.toString.call(x)` reads `[object DecompressionStream]`.

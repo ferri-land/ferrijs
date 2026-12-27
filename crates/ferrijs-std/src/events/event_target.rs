@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use rquickjs::atom::PredefinedAtom;
@@ -24,19 +24,19 @@ struct Listener<'js> {
 #[derive(Default)]
 struct Table<'js> {
   kinds: Vec<(Rc<str>, Vec<Listener<'js>>)>,
+  /// What the next listener is known by.
+  next: u64,
 }
 
 /// The listeners of anything that is an `EventTarget`.
 pub struct Listeners<'js> {
   table: Rc<RefCell<Table<'js>>>,
-  next: Rc<Cell<u64>>,
 }
 
 impl Clone for Listeners<'_> {
   fn clone(&self) -> Self {
     Self {
       table: Rc::clone(&self.table),
-      next: Rc::clone(&self.next),
     }
   }
 }
@@ -44,8 +44,10 @@ impl Clone for Listeners<'_> {
 impl Default for Listeners<'_> {
   fn default() -> Self {
     Self {
-      table: Rc::new(RefCell::new(Table { kinds: Vec::new() })),
-      next: Rc::default(),
+      table: Rc::new(RefCell::new(Table {
+        kinds: Vec::new(),
+        next: 0,
+      })),
     }
   }
 }
@@ -112,6 +114,7 @@ impl<'js> Listeners<'js> {
     signal: Option<(Value<'js>, Value<'js>)>,
   ) -> Option<usize> {
     let mut table = self.table.borrow_mut();
+    let id = table.next;
     let known = table.kinds.iter().position(|(known, _)| **known == *kind);
     let place = known.unwrap_or(table.kinds.len());
     if known.is_none() {
@@ -122,8 +125,6 @@ impl<'js> Listeners<'js> {
     if !handler && list.iter().any(same) {
       return None;
     }
-    let id = self.next.get();
-    self.next.set(id + 1);
     list.push(Listener {
       id,
       callback,
@@ -131,7 +132,9 @@ impl<'js> Listeners<'js> {
       handler,
       signal,
     });
-    Some(list.len())
+    let count = list.len();
+    table.next = id + 1;
+    Some(count)
   }
 
   fn take(&self, kind: &str, which: impl Fn(&Listener<'js>) -> bool) -> Option<Listener<'js>> {
@@ -175,6 +178,11 @@ impl<'js> Listeners<'js> {
       }
     }
     self.insert(kind, callback, Wanted::default(), true, None);
+  }
+
+  /// Whether anybody listens to such an event.
+  pub(crate) fn has(&self, kind: &str) -> bool {
+    self.table.borrow().kinds.iter().any(|(known, _)| **known == *kind)
   }
 
   /// The names of the events that anybody listens to.
@@ -387,7 +395,11 @@ pub(crate) fn add<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
     };
     if let Some(listeners) = Listeners::of(&signal) {
       listeners.add("abort", abort, once);
+      crate::abort::listened_to(&signal, "abort");
     }
+  }
+  if let Some(target) = call.this().as_object() {
+    crate::abort::listened_to(target, &kind);
   }
   warn_of_leak(&call, &kind, count)?;
   call.undefined()
@@ -461,6 +473,7 @@ pub(crate) fn follow_abort<'js>(signal: &Object<'js>, listener: &Value<'js>, on:
     };
     if on {
       listeners.add("abort", listener.clone(), wanted);
+      crate::abort::listened_to(signal, "abort");
       return Ok(());
     }
     return listeners.remove("abort", listener, false);

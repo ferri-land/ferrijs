@@ -40,9 +40,9 @@ impl<'js> FromJs<'js> for Text {
 
 type Shown<'js> = Result<rquickjs::String<'js>>;
 
-#[rquickjs::methods(rename_all = "camelCase")]
+#[rquickjs::methods(rename_all = "camelCase", enumerable)]
 impl<'js> URL<'js> {
-  #[qjs(constructor)]
+  #[qjs(constructor, length = 1)]
   pub fn new(ctx: Ctx<'js>, input: Opt<Value<'js>>, base: Opt<Value<'js>>) -> Result<Self> {
     let (input, base) = given(&ctx, input, base)?;
     match parsed(&input, base.as_deref()) {
@@ -51,13 +51,13 @@ impl<'js> URL<'js> {
     }
   }
 
-  #[qjs(static)]
+  #[qjs(static, length = 1)]
   pub fn can_parse(ctx: Ctx<'js>, input: Opt<Value<'js>>, base: Opt<Value<'js>>) -> Result<bool> {
     let (input, base) = given(&ctx, input, base)?;
     Ok(parsed(&input, base.as_deref()).is_some())
   }
 
-  #[qjs(static)]
+  #[qjs(static, length = 1)]
   pub fn parse(ctx: Ctx<'js>, input: Opt<Value<'js>>, base: Opt<Value<'js>>) -> Result<Value<'js>> {
     let (input, base) = given(&ctx, input, base)?;
     match parsed(&input, base.as_deref()) {

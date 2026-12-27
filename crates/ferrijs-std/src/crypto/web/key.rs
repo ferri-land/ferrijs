@@ -64,7 +64,7 @@ fn hash_object<'js>(ctx: &Ctx<'js>, kind: Kind) -> Result<Object<'js>> {
   Ok(hash)
 }
 
-#[rquickjs::methods]
+#[rquickjs::methods(enumerable)]
 impl<'js> CryptoKey<'js> {
   #[qjs(constructor)]
   fn constructor(ctx: Ctx<'_>) -> Result<Self> {

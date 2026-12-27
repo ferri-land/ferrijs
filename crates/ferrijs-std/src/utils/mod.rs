@@ -5,7 +5,6 @@ pub mod bytes;
 pub(crate) mod chars;
 pub(crate) mod error_messages;
 pub(crate) mod macros;
-pub(crate) mod mc_oneshot;
 pub(crate) mod module;
 pub(crate) mod object;
 pub(crate) mod option;

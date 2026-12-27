@@ -115,7 +115,7 @@ pub struct URLSearchParams {
   query: Rc<Query>,
 }
 
-#[rquickjs::methods]
+#[rquickjs::methods(enumerable)]
 impl<'js> URLSearchParams {
   #[qjs(constructor)]
   pub fn new(ctx: Ctx<'js>, init: Opt<Value<'js>>) -> Result<Self> {

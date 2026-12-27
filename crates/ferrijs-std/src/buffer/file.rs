@@ -14,7 +14,7 @@ pub struct File<'js> {
   last_modified: i64,
 }
 
-#[rquickjs::methods]
+#[rquickjs::methods(enumerable)]
 impl<'js> File<'js> {
   #[qjs(constructor)]
   fn new(ctx: Ctx<'js>, data: Value<'js>, filename: Coerced<String>, options: Opt<Value<'js>>) -> Result<Self> {

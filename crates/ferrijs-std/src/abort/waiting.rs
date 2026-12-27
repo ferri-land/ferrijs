@@ -1,6 +1,5 @@
 //! An `AbortSignal` as Rust waits with it.
 
-use rquickjs::function::{Opt, This};
 use rquickjs::{Class, Ctx, FromJs, IntoJs, Result, Value};
 
 use super::AbortSignal;
@@ -101,8 +100,7 @@ impl<'js> Signal<'js> {
     let ctx = signal.ctx();
     let reason = DOMException::new_with_name(ctx, name, message.to_owned())?;
     let reason = Class::instance(ctx.clone(), reason)?;
-    signal.borrow_mut().set_reason(Opt(Some(reason.into_value())));
-    AbortSignal::send_aborted(This(signal.clone()), ctx.clone())
+    AbortSignal::abort_for(signal, Some(reason.into_value()))
   }
 }
 

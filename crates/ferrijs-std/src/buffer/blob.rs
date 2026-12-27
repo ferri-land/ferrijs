@@ -93,7 +93,7 @@ fn normalize_type(mut mime_type: String) -> String {
   mime_type
 }
 
-#[rquickjs::methods]
+#[rquickjs::methods(enumerable)]
 impl<'js> Blob<'js> {
   #[qjs(constructor)]
   pub fn new(ctx: Ctx<'js>, this: This<Value<'js>>, parts: Opt<Value<'js>>, options: Opt<Value<'js>>) -> Result<Self> {
