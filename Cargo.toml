@@ -50,9 +50,7 @@ ferrijs-test = { path = "crates/ferrijs-test", version = "0.14.0" }
 # !Send/!Sync and every cross-task dispatch closure (which must be
 # `Arc<dyn Fn + Send + Sync>`) fails to compile. `half` backs
 # `Float16Array`; `either` is what a JS overload union lowers to; `bytes`
-# lets a response body reach JS without a `Vec` copy. `allocator` opens
-# `AsyncRuntime::new_with_alloc`, which is how the engine is pointed at
-# mimalloc instead of the platform malloc. `disable-assertions` defines
+# lets a response body reach JS without a `Vec` copy. `disable-assertions` defines
 # `NDEBUG` for the vendored quickjs-ng build: without it every
 # `assert()` in the interpreter's hot paths is live in a release
 # artifact, which is not how upstream ships it.
@@ -62,11 +60,9 @@ rquickjs = { version = "0.15", features = [
   "parallel",
   "macro",
   "loader",
-  "array-buffer",
   "half",
   "either",
   "bytes",
-  "allocator",
   "disable-assertions",
 ] }
 libmimalloc-sys = "3.7"
