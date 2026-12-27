@@ -249,6 +249,20 @@ fn timers_of<'js>(ctx: &Ctx<'js>) -> Timers<'js> {
   timers
 }
 
+/// Fire what is due before anything from outside is told, and not what that sets itself.
+/// Whether there was any.
+pub(crate) fn fire_waiting(ctx: &Ctx<'_>) -> bool {
+  let Some(timers) = ctx.userdata::<Timers<'_>>().map(|timers| timers.clone()) else {
+    return false;
+  };
+  let first = [&timers.kept, &timers.aside].into_iter().filter_map(Line::first).min();
+  let is_due = first.is_some_and(|first| first.0 <= Instant::now());
+  if is_due {
+    timers.fire_due(ctx);
+  }
+  is_due
+}
+
 /// Let go of them all, for the end of the realm.
 pub(crate) fn stop<'js>(ctx: &Ctx<'js>) {
   let Some(timers) = ctx.userdata::<Timers<'js>>().map(|timers| timers.clone()) else {
@@ -373,7 +387,7 @@ impl<'js> Timers<'js> {
       } else if !self.sleep(line, first).await {
         continue;
       }
-      crate::background::turn(&ctx).await;
+      crate::background::settled(&ctx).await;
       self.fire_due(&ctx);
     }
     line.is_driven.set(false);

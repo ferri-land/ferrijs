@@ -83,13 +83,21 @@ pub(crate) fn stop<'js>(ctx: &Ctx<'js>) {
   }
 }
 
-/// Wait until no microtask is queued.
+/// Wait until a script can be told of something from outside.
 ///
-/// What a script is told from outside, it is told once it has finished what it was
-/// at: its ticks and microtasks come first, also those of the callback before. The
-/// engine polls futures before it looks for jobs, so a future that calls into
-/// script asks for its turn.
+/// It hears of that once it has finished what it was at: its ticks and microtasks come
+/// first, also those of the callback before, and then the immediates it has set, as they
+/// do in Node. The engine polls futures before it looks for jobs, so a future that calls
+/// into script asks for its turn.
 pub(crate) async fn turn(ctx: &Ctx<'_>) {
+  settled(ctx).await;
+  if crate::web::timers::fire_waiting(ctx) {
+    settled(ctx).await;
+  }
+}
+
+/// Wait until no microtask is queued.
+pub(crate) async fn settled(ctx: &Ctx<'_>) {
   std::future::poll_fn(|cx| {
     // SAFETY: a live runtime, which is only asked.
     #[allow(unsafe_code)]

@@ -22,7 +22,8 @@ const poisoned = () => within((done) => {
         if (left > 0) return ask(left - 1);
         agent.destroy();
         server.close(() => done(seen));
-      }, 0));
+        // The least that Node waits for any: the system takes a while to hand the bytes over.
+      }, 1));
     });
     ask(2);
   });

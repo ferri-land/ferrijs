@@ -359,3 +359,26 @@ async fn a_large_body_that_is_paused_comes_in_large_parts() {
   .await;
   assert_eq!(out, json!(["done", true, true]));
 }
+
+/// What a socket is told and set for the next turn goes out before the other end is
+/// heard, as Node has its phases. Without it a connection is taken for a clean one while
+/// bytes that nobody asked for are on their way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_immediate_runs_before_the_next_event_of_a_socket() {
+  let out = eval(
+    loopback(),
+    r"let isWaiting = false; let passed = 0;
+      const server = net.createServer((socket) => socket.on('error', () => {}).on('data', () => {
+        socket.write('answer'); isWaiting = true; setImmediate(() => { isWaiting = false }) }));
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const client = net.connect(server.address().port, '127.0.0.1');
+      let left = 2000;
+      await new Promise((resolve) => client.on('connect', () => client.write('ask')).on('data', () => {
+        if (isWaiting) passed++;
+        if (left-- > 0) client.write('ask'); else { client.destroy(); server.close(resolve) }
+      }));
+      return passed",
+  )
+  .await;
+  assert!(out.as_u64().is_some_and(|passed| passed == 0), "{out}");
+}
