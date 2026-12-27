@@ -207,3 +207,12 @@ async fn they_end_with_the_realm() {
   }
   assert_eq!(workers.live(), 0);
 }
+
+/// Its thread may be at any point then, also about to hear that its scripts are halted.
+#[tokio::test]
+async fn one_that_is_ended_has_not_failed() {
+  let source = "let failed = 0; for (let i = 0; i < 25; i++) await Promise.all(Array.from({ length: 8 }, async () => {
+       const worker = new Worker('setInterval(() => {}, 1000)', { eval: true }); worker.on('error', () => failed++);
+       await once(worker, 'online'); await new Promise((done) => setTimeout(done, 1)); await worker.terminate() })); return failed";
+  assert_eq!(eval(source).await, json!(0));
+}

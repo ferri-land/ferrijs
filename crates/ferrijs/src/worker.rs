@@ -170,10 +170,12 @@ struct Stop {
 impl Running for Stop {
   fn stop(&self) {
     self.asked.store(true, Ordering::SeqCst);
+    // Before its scripts are halted: a thread that hears of the halt alone takes it for a
+    // failure of the script, and tells of that.
+    self.told.notify_one();
     if let Some(deadline) = self.deadline.get() {
       deadline.0.cancel();
     }
-    self.told.notify_one();
   }
 }
 
