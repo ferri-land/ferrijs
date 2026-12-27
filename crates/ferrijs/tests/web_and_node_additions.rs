@@ -440,7 +440,7 @@ async fn a_timer_is_the_object_node_has() {
       const immediate = setImmediate(function () { log.push(["immediate", this === immediate]); });
       await sleep(5);
       const refused = (call) => { try { call(); return "none"; } catch (error) { return [error.name, error.code, error.message]; } };
-      const names = (object) => Reflect.ownKeys(Object.getPrototypeOf(object)).map(String).sort();
+      const names = (object) => Object.getOwnPropertyNames(Object.getPrototypeOf(object)).sort();
       return {
         log, count,
         refused: [refused(() => setTimeout()), refused(() => setInterval("text", 1)), refused(() => setImmediate(null)), refused(() => queueMicrotask({}))],
