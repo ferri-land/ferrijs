@@ -179,12 +179,16 @@ impl DOMException {
     let primordials = BasePrimordials::get(ctx)?;
 
     let new: Object<'_> = primordials.constructor_error.construct((message.clone(),))?;
+    let stack: String = new.get(PredefinedAtom::Stack)?;
+    // It was made as an `Error`, and says so.
+    let said = stack.strip_prefix("Error").unwrap_or(&stack);
+    let stack = format!("{}{said}", name.as_str());
 
     Ok(Self {
       name: name.as_str().to_string(),
       code: name.code(),
       message,
-      stack: new.get::<_, String>(PredefinedAtom::Stack)?,
+      stack,
     })
   }
 
@@ -393,6 +397,25 @@ impl DOMExceptionName {
       DOMExceptionName::DataCloneError => 25,
       _ => 0,
     }
+  }
+}
+
+/// The frames of a stack, which begins with what the error says.
+#[must_use]
+pub fn frames<'a>(stack: &'a str, message: &str) -> &'a str {
+  let is_frame = |line: &str| line.trim_start().starts_with("at ");
+  if stack.lines().next().is_none_or(is_frame) {
+    return stack;
+  }
+  let after = if message.is_empty() {
+    stack.split_once('\n')
+  } else {
+    stack.split_once(message)
+  };
+  match after {
+    Some((_, rest)) if rest.starts_with('\n') || message.is_empty() => rest.trim_start_matches('\n'),
+    Some((_, "")) => "",
+    _ => stack,
   }
 }
 

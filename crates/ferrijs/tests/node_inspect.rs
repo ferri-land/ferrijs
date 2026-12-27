@@ -201,3 +201,41 @@ async fn a_dom_exception_is_shown_as_the_error_it_is() {
   ]);
   assert_eq!(run.result.expect("run"), expected);
 }
+
+/// What Node answers, which writes the first line when the stack is first read.
+#[tokio::test]
+async fn a_stack_begins_with_what_the_error_says() {
+  let out = eval(
+    r"
+    const first = (error) => error.stack.split('\n')[0];
+    class Own extends TypeError {}
+    class Named extends Error { constructor(text) { super(text); this.name = 'Later'; } }
+    const thrown = (() => { try { null.f } catch (error) { return error; } })();
+    const taken = {}; Error.captureStackTrace(taken);
+    const changed = new Error('a'); changed.message = 'b';
+    const two = new Error('one\ntwo');
+    const depth = Error.stackTraceLimit; Error.stackTraceLimit = 0;
+    const bare = new Error('none').stack; Error.stackTraceLimit = depth;
+    return [first(new Error('x')), first(new Error()), first(new Own('m')), first(new Named('n')),
+      first(thrown).startsWith('TypeError: '), first(taken), first(changed), two.stack.startsWith('Error: one\ntwo\n    at '),
+      bare, new Error('x').stack.endsWith('\n'), first(new DOMException('gone', 'AbortError'))];
+    ",
+  )
+  .await;
+  assert_eq!(
+    out,
+    json!([
+      "Error: x",
+      "Error",
+      "TypeError: m",
+      "Later: n",
+      true,
+      "Error",
+      "Error: b",
+      true,
+      "Error: none",
+      false,
+      "AbortError: gone"
+    ])
+  );
+}

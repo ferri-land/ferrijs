@@ -79,7 +79,7 @@ async fn a_file_is_sloppy_and_has_nodes_module_scope() {
         "#!/usr/bin/env node\nvar out = { self: this === exports && this === module.exports, octal: '\\033'.length, strict: (function () { return !this })() };
          implicit = 1; out.implicit = typeof implicit; out.file = __filename.split(/[\\\\/]/).pop() === module.filename.split(/[\\\\/]/).pop();
          out.main = require.main === module; out.cached = require.cache[__filename] === module; out.loaded = module.loaded; out.resolved = require.resolve('./y.js') === require('./y.js').name;
-         out.line = new Error().stack.split('\\n')[0].match(/:(\\d+):/)[1]; module.exports = out;",
+         out.line = new Error().stack.split('\\n')[1].match(/:(\\d+):/)[1]; module.exports = out;",
       ),
       ("y.js", "exports.name = __filename"),
     ],

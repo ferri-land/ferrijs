@@ -35,6 +35,7 @@ impl<'js> CtxExtension<'js> for Ctx<'js> {
     let primordials = BasePrimordials::get(self)?;
     let type_error: Object<'_> = primordials.constructor_type_error.construct(())?;
     let stack: Option<String> = type_error.get(PredefinedAtom::Stack).ok();
+    let stack = stack.map(|stack| crate::exceptions::frames(&stack, "").to_owned());
 
     let (join_channel_tx, join_channel_rx) = oneshot::channel();
 

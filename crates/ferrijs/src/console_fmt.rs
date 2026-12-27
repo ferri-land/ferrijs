@@ -557,7 +557,7 @@ fn fill(console: &Object<'_>, slot: &Arc<ConsoleSlot>) -> rquickjs::Result<()> {
           .filter(|s| !s.is_empty())
         {
           msg.push('\n');
-          msg.push_str(strip_ansi(&stack).trim_end());
+          msg.push_str(strip_ansi(ferrijs_std::exceptions::frames(&stack, "")).trim_end());
         }
         say(&ctx, &slot, ConsoleLevel::Trace, msg)
       }),

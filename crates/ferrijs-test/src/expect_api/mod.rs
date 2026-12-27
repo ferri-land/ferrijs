@@ -5,6 +5,7 @@
 //! All matcher logic delegates to [`ferrijs_expect`], so Rust tests and
 //! the script layer share one source of truth; the bindings only marshal.
 
+use ferrijs::std::exceptions::frames;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -767,13 +768,19 @@ fn assertion_error<'js>(
     let ctor: rquickjs::function::Constructor<'js> = ctx.globals().get("Error")?;
     let error: Object<'js> = ctor.construct((full.as_str(),))?;
     let own_stack: Option<String> = error.get("stack")?;
-    let own_stack = own_stack.filter(|own| !own.trim().is_empty());
-    if let Some(whole) = own_stack.as_deref().or(stack) {
-      let of_caller = of_caller(whole);
-      if own_stack.is_none() || of_caller.len() < whole.len() {
-        let stack = rquickjs::object::Property::from(of_caller).writable().configurable();
-        error.prop("stack", stack)?;
-      }
+    let own_stack = own_stack.unwrap_or_default();
+    let within = frames(&own_stack, &full);
+    let said = &own_stack[..own_stack.len() - within.len()];
+    let whole = if within.trim().is_empty() {
+      stack.unwrap_or_default()
+    } else {
+      within
+    };
+    let of_caller = of_caller(whole);
+    if of_caller.len() != within.len() {
+      let stack = format!("{}\n{of_caller}", said.trim_end());
+      let stack = rquickjs::object::Property::from(stack).writable().configurable();
+      error.prop("stack", stack)?;
     }
     if result.is_some() || err.details.is_some() || err.error_context.is_some() {
       let result = matcher_result(ctx, result, err.details, &full, err.error_context)?;
@@ -890,7 +897,8 @@ pub fn capture_stack(ctx: &Ctx<'_>) -> Option<String> {
     None => ctx.globals().get("Error").ok()?,
   };
   let error: Object<'_> = ctor.construct(("",)).ok()?;
-  error.get::<_, Option<String>>("stack").ok().flatten()
+  let stack = error.get::<_, Option<String>>("stack").ok().flatten()?;
+  Some(frames(&stack, "").to_owned())
 }
 
 /// Playwright: `expect(actual, messageOrOptions?: string | { message?: string })`

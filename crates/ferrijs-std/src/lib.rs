@@ -91,6 +91,7 @@ use rquickjs::{Ctx, Result};
 /// [`modules::modules`] by the host's loader) and an `fs` global (Node
 /// has none; [`fs::init`] is the opt-in).
 pub fn init(ctx: &Ctx<'_>) -> Result<()> {
+  stacks_as_in_v8(ctx);
   exceptions::init(ctx)?;
   call_site::install(ctx)?;
   json::init(ctx)?;
@@ -116,6 +117,15 @@ pub fn init(ctx: &Ctx<'_>) -> Result<()> {
 pub struct LazyGroup {
   pub names: &'static [&'static str],
   pub install: fn(&Ctx<'_>) -> Result<()>,
+}
+
+/// Have the `stack` of an error begin with what the error says, for whoever prints that alone.
+#[allow(unsafe_code)]
+fn stacks_as_in_v8(ctx: &Ctx<'_>) {
+  // SAFETY: a live runtime.
+  unsafe {
+    rquickjs::qjs::JS_SetStackHeader(rquickjs::qjs::JS_GetRuntime(ctx.as_raw().as_ptr()), true);
+  }
 }
 
 /// The groups [`init_lazy`] puts off, with the globals
@@ -211,6 +221,7 @@ pub const LAZY_GROUPS: &[LazyGroup] = &[
 ///
 /// Propagates the installs and the property definitions.
 pub fn init_lazy(ctx: &Ctx<'_>) -> Result<()> {
+  stacks_as_in_v8(ctx);
   exceptions::init_base(ctx)?;
   call_site::install(ctx)?;
   json::init(ctx)?;

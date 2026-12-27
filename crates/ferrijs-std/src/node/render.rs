@@ -1397,7 +1397,7 @@ impl<'js> Printer<'js> {
     Ok(false)
   }
 
-  /// An error as its stack, which the engine keeps without the first line.
+  /// An error as its stack, whose first line goes by the name of its class.
   fn error(&self, object: &Object<'js>, constructor: Option<&str>, tag: &str, keys: &mut Keys<'js>) -> Result<String> {
     let text = |name: PredefinedAtom| -> Result<Option<String>> {
       let value: Value<'js> = object.get(name).unwrap_or_else(|_| {
@@ -1419,13 +1419,15 @@ impl<'js> Printer<'js> {
       || prefix(None, tag, "Error", "").trim_end().to_owned(),
       |constructor| prefix(Some(constructor), tag, "Error", "").trim_end().to_owned(),
     );
-    if constructor.is_none() || (name.ends_with("Error") && name != own) {
+    let is_regular = constructor.is_none() || name.ends_with("Error");
+    if is_regular && (constructor.is_none() || name != own) {
       title = if own.contains(&name) {
         own
       } else {
         format!("{own} [{name}]")
       };
     }
+    let class = title.clone();
     if !message.is_empty() {
       if !title.is_empty() {
         title.push_str(": ");
@@ -1444,18 +1446,20 @@ impl<'js> Printer<'js> {
       self.show_own(object, name, keys)?;
     }
 
-    // A stack a script wrote may have the first line already.
     let stack = stack.trim_end();
-    let mut printed = if stack.is_empty() {
-      format!("[{title}]")
-    } else if !stack.trim_start().starts_with("at ") {
-      if stack.contains("\n    at") {
-        stack.to_owned()
-      } else {
-        format!("[{stack}]")
-      }
+    let after_name = stack
+      .strip_prefix(name.as_str())
+      .filter(|rest| is_regular && (rest.is_empty() || rest.starts_with([':', '\n'])));
+    let printed = match after_name {
+      _ if stack.is_empty() => title,
+      _ if stack.trim_start().starts_with("at ") => format!("{title}\n{stack}"),
+      Some(rest) => format!("{class}{rest}"),
+      None => stack.to_owned(),
+    };
+    let mut printed = if printed.contains("\n    at") {
+      printed
     } else {
-      format!("{title}\n{stack}")
+      format!("[{printed}]")
     };
     printed = self.supplied(printed);
     if self.indent > 0 {

@@ -7,6 +7,7 @@ use rquickjs::object::Property;
 use rquickjs::{Ctx, Object, Result, Value};
 
 use super::kept;
+use crate::exceptions::frames;
 use crate::node::check;
 use crate::node::render::{Compact, Getters, Options, Printer, text_of};
 use crate::node::util::diff::steps;
@@ -306,12 +307,9 @@ pub(super) fn made<'js>(
   )?;
   let stack: Value<'js> = error.get("stack")?;
   if stack.is_string() {
-    // The engine leaves out the line that says what it is.
-    let mut whole = format!(
-      "AssertionError [ERR_ASSERTION]: {}\n{}",
-      text_of(&said)?,
-      text_of(&stack)?
-    );
+    // Node has the code in it as well.
+    let (said, stack) = (text_of(&said)?, text_of(&stack)?);
+    let mut whole = format!("AssertionError [ERR_ASSERTION]: {said}\n{}", frames(&stack, &said));
     whole.truncate(whole.trim_end().len());
     error.prop(
       "stack",
