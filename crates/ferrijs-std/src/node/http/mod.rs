@@ -145,7 +145,8 @@ fn instance_warning(ctx: &Ctx<'_>, class: &str) -> Result<()> {
 
 /// `Object.freeze({ __proto__: null })`
 fn nothing<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
-  let freeze: rquickjs::Function<'js> = ctx.globals().read::<Object<'js>>("Object")?.read("freeze")?;
+  let freeze: rquickjs::Function<'js> =
+    crate::utils::primordials::original::<Object<'js>>(ctx, "Object")?.read("freeze")?;
   freeze.call((Object::new_proto(ctx.clone(), None)?,))
 }
 
@@ -421,7 +422,7 @@ fn build<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     #[cfg(feature = "tls")]
     secure_global: RefCell::new(undefined()),
     #[cfg(feature = "tls")]
-    numbered: ctx.globals().read::<Constructor<'js>>("WeakMap")?.construct(())?,
+    numbered: crate::utils::primordials::original::<Constructor<'js>>(ctx, "WeakMap")?.construct(())?,
     #[cfg(feature = "tls")]
     last_number: Cell::new(0.0),
     net: net.clone(),
@@ -462,10 +463,10 @@ fn build<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     }),
   )?;
   getter(&module, true, "WebSocket", |call| {
-    call.ctx().globals().read("WebSocket")
+    crate::utils::primordials::original(call.ctx(), "WebSocket")
   })?;
   getter(&module, true, "CloseEvent", |call| {
-    call.ctx().globals().read("CloseEvent")
+    crate::utils::primordials::original(call.ctx(), "CloseEvent")
   })?;
   Ok(module)
 }

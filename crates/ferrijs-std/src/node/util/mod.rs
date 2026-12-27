@@ -227,7 +227,7 @@ fn build<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
 
   // The text codecs are the globals this runtime installs.
   for name in ["TextEncoder", "TextDecoder"] {
-    let class: Value<'js> = crate::utils::primordials::language(ctx, name)?;
+    let class: Value<'js> = crate::utils::primordials::original(ctx, name)?;
     if !class.is_undefined() {
       util.set(name, class)?;
     }

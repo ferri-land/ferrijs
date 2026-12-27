@@ -597,7 +597,7 @@ pub(super) fn define<'js>(net: &Net<'js>, prototype: &Object<'js>) -> Result<Fun
 }
 
 fn async_dispose<'js>(ctx: &Ctx<'js>) -> Result<Option<rquickjs::Symbol<'js>>> {
-  let symbol: Object<'js> = ctx.globals().read("Symbol")?;
+  let symbol: Object<'js> = crate::utils::primordials::original(ctx, "Symbol")?;
   let name: Value<'js> = symbol.read("asyncDispose")?;
   Ok(name.into_symbol())
 }

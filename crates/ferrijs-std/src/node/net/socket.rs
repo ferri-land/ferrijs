@@ -405,7 +405,7 @@ fn start_timer<'js>(socket: &Object<'js>, ms: f64) -> Result<()> {
     hide(&socket, "_timer", Value::new_null(call.ctx().clone()))?;
     invoke(&socket, "_onTimeout", &[])
   })?;
-  let set: Function<'js> = ctx.globals().read("setTimeout")?;
+  let set: Function<'js> = crate::utils::primordials::original(ctx, "setTimeout")?;
   let timer: Object<'js> = set.call((expired, ms))?;
   invoke(&timer, "unref", &[])?;
   hide(socket, "_timer", timer)
@@ -415,7 +415,7 @@ fn stop_timer(socket: &Object<'_>) -> Result<()> {
   let ctx = socket.ctx();
   let timer: Value<'_> = socket.read("_timer")?;
   if timer.is_object() {
-    let clear: Function<'_> = ctx.globals().read("clearTimeout")?;
+    let clear: Function<'_> = crate::utils::primordials::original(ctx, "clearTimeout")?;
     clear.call::<_, ()>((timer.clone(),))?;
   }
   if !timer.is_undefined() {

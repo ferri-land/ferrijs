@@ -7,7 +7,6 @@ use half::f16;
 use rquickjs::{
   ArrayBuffer, Coerced, Ctx, Error, Exception, FromJs, IntoJs, JsLifetime, Object, Result, TypedArray, U8Clamped,
   Value,
-  atom::PredefinedAtom,
   class::{Trace, Tracer},
   function::Constructor,
 };
@@ -271,7 +270,7 @@ impl<'js> IntoJs<'js> for ObjectBytes<'js> {
       ObjectBytes::F64Array(a) => a.into_js(ctx),
       ObjectBytes::U8ClampedArray(a) => a.into_js(ctx),
       ObjectBytes::DataView(ab, _, _) => {
-        let ctor: Constructor<'_> = ctx.globals().get(PredefinedAtom::DataView)?;
+        let ctor: Constructor<'_> = crate::utils::primordials::original(ctx, "DataView")?;
         ctor.construct((ab,))
       },
       ObjectBytes::Vec(v) => v.into_js(ctx),

@@ -401,7 +401,7 @@ fn create_hook<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
 }
 
 fn build<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
-  let symbol: Function<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
+  let symbol: Function<'js> = crate::utils::primordials::original(ctx, "Symbol")?;
   let key = |name: &str| symbol.call::<_, Value<'js>>((name,));
 
   let resource_prototype = Object::new(ctx.clone())?;
@@ -460,7 +460,7 @@ fn build<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
   exports.set("AsyncLocalStorage", storage)?;
   exports.set("AsyncResource", resource)?;
   let providers = Object::new_proto(ctx.clone(), None)?;
-  crate::utils::primordials::language::<Object<'js>>(ctx, "Object")?
+  crate::utils::primordials::original::<Object<'js>>(ctx, "Object")?
     .get::<_, Function<'js>>("freeze")?
     .call::<_, ()>((providers.clone(),))?;
   exports.set("asyncWrapProviders", providers)?;

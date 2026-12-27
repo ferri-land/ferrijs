@@ -326,7 +326,7 @@ pub(crate) fn namespace<'js>(ctx: &Ctx<'js>) -> Result<rquickjs::Object<'js>> {
   let module = rquickjs::Object::new(ctx.clone())?;
   legacy::install(ctx, &module)?;
   for name in ["URL", "URLSearchParams", "URLPattern"] {
-    let class: Value<'js> = ctx.globals().get(name)?;
+    let class: Value<'js> = crate::utils::primordials::original(ctx, name)?;
     if !class.is_undefined() {
       module.set(name, class)?;
     }

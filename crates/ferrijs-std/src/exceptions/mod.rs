@@ -270,7 +270,7 @@ impl<'js> DOMException {
   }
 
   fn define_quota_exceeded_error(ctx: &Ctx<'js>) -> Result<()> {
-    let dom_exception: Constructor<'_> = ctx.globals().get(Self::NAME)?;
+    let dom_exception: Constructor<'_> = crate::utils::primordials::original(ctx, Self::NAME)?;
     let quota_exceeded_error = define_subclass(
       ctx,
       "QuotaExceededError",

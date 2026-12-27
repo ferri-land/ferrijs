@@ -50,9 +50,9 @@ pub fn error_class<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Constructor<'js>> 
     return Ok(known);
   }
   if BUILT_IN.contains(&name) {
-    return crate::utils::primordials::language(ctx, name);
+    return crate::utils::primordials::original(ctx, name);
   }
-  let base: Object<'js> = crate::utils::primordials::language(ctx, "Error")?;
+  let base: Object<'js> = crate::utils::primordials::original(ctx, "Error")?;
   let prototype = Object::new(ctx.clone())?;
   let inherited: Object<'js> = base.get("prototype")?;
   prototype.set_prototype(Some(&inherited))?;
@@ -86,7 +86,7 @@ pub fn error<'js>(ctx: &Ctx<'js>, name: &str, message: &str, stack: Option<&str>
   let is_named = own.is_some() || BUILT_IN.contains(&name);
   let class = match own {
     Some(own) => own,
-    None => ctx.globals().get(if is_named { name } else { "Error" })?,
+    None => crate::utils::primordials::original(ctx, if is_named { name } else { "Error" })?,
   };
   let error: Object<'js> = class.construct((message,))?;
   let plain = |value| Property::from(value).writable().configurable();

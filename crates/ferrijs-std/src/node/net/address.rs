@@ -539,7 +539,8 @@ pub(super) fn install<'js>(ctx: &Ctx<'js>, net: &Object<'js>) -> Result<()> {
   for (at, range) in PRIVATE.iter().enumerate() {
     ranges.set(at, *range)?;
   }
-  let freeze: rquickjs::Function<'js> = ctx.globals().read::<Object<'js>>("Object")?.read("freeze")?;
+  let freeze: rquickjs::Function<'js> =
+    crate::utils::primordials::original::<Object<'js>>(ctx, "Object")?.read("freeze")?;
   let ranges: Value<'js> = freeze.call((ranges,))?;
   net.read::<Object<'js>>("BlockList")?.write("PRIVATE_RANGES", ranges)
 }

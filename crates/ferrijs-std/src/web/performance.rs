@@ -265,7 +265,7 @@ pub(super) fn chosen<'js>(entries: &[Buffered<'js>], is_wanted: impl Fn(&Buffere
 
 /// The entries of a kind that `performance` has.
 pub(super) fn recorded<'js>(ctx: &Ctx<'js>, kind: &str) -> Result<Vec<Buffered<'js>>> {
-  let performance: Class<'js, Performance<'js>> = ctx.globals().get("performance")?;
+  let performance: Class<'js, Performance<'js>> = crate::utils::primordials::original(ctx, "performance")?;
   let own = performance.borrow();
   Ok(
     own

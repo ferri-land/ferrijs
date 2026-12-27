@@ -21,7 +21,7 @@ pub use ferrijs::std::node::throw_named;
 pub fn type_error(ctx: &Ctx<'_>, message: impl Into<String>) -> rquickjs::Error {
   let message = message.into();
   let built: rquickjs::Result<Value<'_>> = (|| {
-    let ctor: rquickjs::function::Constructor<'_> = ferrijs::std::utils::primordials::language(ctx, "TypeError")?;
+    let ctor: rquickjs::function::Constructor<'_> = ferrijs::std::utils::primordials::original(ctx, "TypeError")?;
     ctor.construct((message.as_str(),))
   })();
   match built {
@@ -42,7 +42,7 @@ pub fn throw_named_with_stack(ctx: &Ctx<'_>, name: &str, message: String, stack:
     return throw_named(ctx, name, message);
   };
   let built: rquickjs::Result<Value<'_>> = (|| {
-    let ctor: rquickjs::function::Constructor<'_> = ferrijs::std::utils::primordials::language(ctx, "Error")?;
+    let ctor: rquickjs::function::Constructor<'_> = ferrijs::std::utils::primordials::original(ctx, "Error")?;
     let err: Object<'_> = ctor.construct((message.as_str(),))?;
     err.set("name", name)?;
     err.set("stack", stack)?;

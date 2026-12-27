@@ -139,7 +139,8 @@ fn input_of<'js>(ctx: &Ctx<'js>, options: &Object<'js>) -> Result<Option<Vec<u8>
     return Ok(None);
   }
   if input.is_string() {
-    let from: rquickjs::Function<'js> = ctx.globals().get::<_, Object<'js>>("Buffer")?.get("from")?;
+    let from: rquickjs::Function<'js> =
+      crate::utils::primordials::original::<Object<'js>>(ctx, "Buffer")?.get("from")?;
     let encoding: Value<'js> = options.get("encoding")?;
     let encoding = if encoding.is_string() && text_of(&encoding)? != "buffer" {
       encoding
@@ -292,7 +293,7 @@ fn error_of<'js>(ctx: &Ctx<'js>, result: &Object<'js>, command: &str) -> Result<
     } else if stderr.is_string() && !text_of(&stderr)?.is_empty() {
       message = format!("{message}\n{}", text_of(&stderr)?);
     }
-    let class: rquickjs::function::Constructor<'js> = crate::utils::primordials::language(ctx, "Error")?;
+    let class: rquickjs::function::Constructor<'js> = crate::utils::primordials::original(ctx, "Error")?;
     error = class.construct((message,))?;
   }
   if let Some(error) = error.as_object() {

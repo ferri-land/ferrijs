@@ -479,7 +479,7 @@ pub(super) fn define<'js>(exports: &Object<'js>, promises: &Object<'js>) -> Resu
     })
   })?;
   let symbol: rquickjs::Function<'js> =
-    crate::utils::primordials::language::<Object<'js>>(ctx, "Symbol")?.get("for")?;
+    crate::utils::primordials::original::<Object<'js>>(ctx, "Symbol")?.get("for")?;
   finished.set(
     symbol.call::<_, Value<'js>>(("nodejs.util.promisify.custom",))?,
     later.clone(),

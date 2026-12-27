@@ -280,7 +280,7 @@ fn is_crypto_key<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
   if !call.arg_ref(0).is_object() {
     return call.answer(false);
   }
-  let class: Value<'js> = call.ctx().globals().get("CryptoKey")?;
+  let class: Value<'js> = crate::utils::primordials::original(call.ctx(), "CryptoKey")?;
   let is = match (class.as_object(), call.arg(0).as_object()) {
     (Some(class), Some(value)) if class.is_function() => value.is_instance_of(class),
     _ => false,

@@ -157,7 +157,7 @@ fn protocols<'js>(ctx: &Ctx<'js>, given: Value<'js>) -> Result<Vec<String>> {
     Vec::new()
   } else if let Some(list) = given.as_object() {
     let from: rquickjs::Function<'js> =
-      crate::utils::primordials::language::<Object<'js>>(ctx, "Array")?.get("from")?;
+      crate::utils::primordials::original::<Object<'js>>(ctx, "Array")?.get("from")?;
     let list: Vec<rquickjs::Coerced<String>> = from.call((list.clone(),))?;
     list.into_iter().map(|one| one.0).collect()
   } else {
@@ -185,9 +185,9 @@ fn added<'js>(ctx: &Ctx<'js>, given: &Value<'js>) -> Result<Vec<(String, String)
   if headers.is_undefined() || headers.is_null() {
     return Ok(Vec::new());
   }
-  let class: Constructor<'js> = ctx.globals().get("Headers")?;
+  let class: Constructor<'js> = crate::utils::primordials::original(ctx, "Headers")?;
   let read: Object<'js> = class.construct((headers,))?;
-  let from: rquickjs::Function<'js> = crate::utils::primordials::language::<Object<'js>>(ctx, "Array")?.get("from")?;
+  let from: rquickjs::Function<'js> = crate::utils::primordials::original::<Object<'js>>(ctx, "Array")?.get("from")?;
   let pairs: Vec<Vec<String>> = from.call((read,))?;
   let pairs = pairs.into_iter().filter_map(|pair| <[String; 2]>::try_from(pair).ok());
   Ok(pairs.map(|[name, value]| (name, value)).collect())
@@ -288,7 +288,7 @@ impl<'js> Talk<'js> {
     let told = || {
       let init = Object::new(self.ctx.clone())?;
       fill(&init)?;
-      let class: Constructor<'js> = crate::utils::primordials::language(&self.ctx, class)?;
+      let class: Constructor<'js> = crate::utils::primordials::original(&self.ctx, class)?;
       let event: Object<'js> = class.construct((kind, init))?;
       if let (Some(listeners), Some(event)) = (Listeners::of(&self.target), Class::<Event<'js>>::from_object(&event)) {
         listeners.dispatch(&self.ctx, self.target.as_value(), &event)?;

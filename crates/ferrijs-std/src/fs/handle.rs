@@ -211,7 +211,7 @@ fn define<'js>(ctx: &Ctx<'js>, prototype: &Object<'js>) -> Result<()> {
   getter(prototype, false, "fd", |call| {
     call.answer(fd_of(&call.this()).unwrap_or(CLOSED))
   })?;
-  let dispose: Value<'js> = crate::utils::primordials::language::<Object<'js>>(ctx, "Symbol")?.get("asyncDispose")?;
+  let dispose: Value<'js> = crate::utils::primordials::original::<Object<'js>>(ctx, "Symbol")?.get("asyncDispose")?;
   if dispose.is_symbol() {
     let method = native(ctx, "[Symbol.asyncDispose]", 0, &[], |call| {
       let this: Object<'_> = call.this().get()?;
@@ -346,7 +346,7 @@ fn web_stream<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
     call.undefined()
   })?;
   source.set("cancel", cancel)?;
-  let class: rquickjs::function::Constructor<'js> = ctx.globals().get("ReadableStream")?;
+  let class: rquickjs::function::Constructor<'js> = crate::utils::primordials::original(ctx, "ReadableStream")?;
   let stream: Value<'js> = class.construct((source,))?;
   // Closing the handle ends the stream.
   let ends = native(ctx, "", 0, std::slice::from_ref(&stream), |call| {

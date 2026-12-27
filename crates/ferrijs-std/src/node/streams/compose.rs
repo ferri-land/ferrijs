@@ -1,6 +1,5 @@
 //! `Duplex.from` and `compose`: other things as one duplex stream.
 
-use rquickjs::function::Constructor;
 use rquickjs::{Object, Result, Value};
 
 use super::destroy::destroyer;
@@ -112,7 +111,7 @@ fn is_blob(k: K<'_, '_>, value: Ref<'_, '_>) -> Result<bool> {
   // By what it is rather than by the global, which a script may have replaced.
   Ok(
     rquickjs::Class::<crate::buffer::Blob>::from_object(object).is_some()
-      || object.is_instance_of(&k.ctx.globals().get::<_, Object<'_>>("Blob")?),
+      || object.is_instance_of(&crate::utils::primordials::original::<Object<'_>>(k.ctx, "Blob")?),
   )
 }
 
@@ -218,8 +217,7 @@ const WRITTEN: &[(&str, Native)] = &[
 
 fn from_function<'a>(k: K<'a, '_>, body: Ref<'_, '_>, name: &str) -> Result<Own<'a>> {
   let record = k.record(5)?;
-  let controller: Constructor<'_> = k.ctx.globals().get("AbortController")?;
-  let controller: Object<'_> = controller.construct(())?;
+  let controller = crate::abort::controller(k.ctx)?;
   let signal: Value<'_> = controller.read("signal")?;
   record
     .slot(CONTROLLER)

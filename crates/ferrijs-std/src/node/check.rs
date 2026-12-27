@@ -151,7 +151,7 @@ pub(crate) fn is_aborted(signal: Option<&Object<'_>>) -> Result<bool> {
 
 /// Node's `AbortError`, with the signal's reason for its cause.
 pub(crate) fn abort_error<'js>(ctx: &Ctx<'js>, signal: Option<&Object<'js>>) -> Result<Value<'js>> {
-  let class: Constructor<'js> = crate::utils::primordials::language(ctx, "Error")?;
+  let class: Constructor<'js> = crate::utils::primordials::original(ctx, "Error")?;
   let message = "The operation was aborted";
   let error: Object<'js> = match signal {
     Some(signal) => {

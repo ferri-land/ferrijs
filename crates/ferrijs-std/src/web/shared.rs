@@ -486,7 +486,7 @@ const MEMBERS: &[(&str, i32, Native)] = &[("wait", 4, wait), ("notify", 3, notif
 
 /// Put ours in the place of the engine's.
 pub(crate) fn install_atomics(ctx: &Ctx<'_>) -> Result<()> {
-  let atomics: Value<'_> = ctx.globals().get("Atomics")?;
+  let atomics: Value<'_> = crate::utils::primordials::original(ctx, "Atomics")?;
   match atomics.as_object() {
     Some(atomics) => methods(atomics, false, MEMBERS),
     None => Ok(()),

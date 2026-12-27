@@ -37,7 +37,7 @@ fn ignored<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> Result<Vec<Ignored<'js>>>
   }
   let one = |value: &Value<'js>, name: &str| -> Result<Ignored<'js>> {
     let is_pattern = value.as_object().is_some_and(|object| {
-      let class: Result<Object<'js>> = crate::utils::primordials::language(ctx, "RegExp");
+      let class: Result<Object<'js>> = crate::utils::primordials::original(ctx, "RegExp");
       class.is_ok_and(|class| object.is_instance_of(&class))
     });
     if let Some(text) = value.as_string() {

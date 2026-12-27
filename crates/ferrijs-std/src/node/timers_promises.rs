@@ -44,7 +44,7 @@ fn delay<'js>(ctx: &Ctx<'js>, given: &Value<'js>) -> Result<()> {
 
 fn global<'js>(ctx: &Ctx<'js>, name: &str, args: &[Value<'js>]) -> Result<Value<'js>> {
   let nothing = Value::new_undefined(ctx.clone());
-  apply(&ctx.globals().get(name)?, &nothing, args)
+  apply(&crate::utils::primordials::original(ctx, name)?, &nothing, args)
 }
 
 fn call_method<'js>(object: &Object<'js>, name: &str, args: &[Value<'js>]) -> Result<Value<'js>> {

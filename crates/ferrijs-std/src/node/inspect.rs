@@ -190,7 +190,7 @@ impl Inspector {
       },
       _ => {
         // `String(symbol)` names it, where converting it to one throws.
-        let string: Function<'_> = crate::utils::primordials::language(arg.ctx(), "String")?;
+        let string: Function<'_> = crate::utils::primordials::original(arg.ctx(), "String")?;
         let text: Value<'_> = string.call((arg.clone(),))?;
         self.bare(out, &text_of(&text)?);
       },
@@ -352,7 +352,7 @@ fn has_builtin_to_string(object: &Object<'_>) -> rquickjs::Result<bool> {
   if !to_string.is_function() && !to_primitive.is_function() {
     return Ok(true);
   }
-  let object_class: Object<'_> = crate::utils::primordials::language(object.ctx(), "Object")?;
+  let object_class: Object<'_> = crate::utils::primordials::original(object.ctx(), "Object")?;
   let has_own: Function<'_> = object_class.get("hasOwn")?;
   let mut holder = Some(object.clone());
   while let Some(current) = holder {
@@ -385,7 +385,7 @@ fn coerce_number(arg: &Value<'_>, spec: char) -> rquickjs::Result<String> {
     'f' => "parseFloat",
     _ => "Number",
   };
-  let convert: Function<'_> = crate::utils::primordials::language(arg.ctx(), global)?;
+  let convert: Function<'_> = crate::utils::primordials::original(arg.ctx(), global)?;
   let converted: Value<'_> = convert.call((arg.clone(),))?;
   number_text(&converted)
 }

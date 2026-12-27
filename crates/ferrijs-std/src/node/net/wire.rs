@@ -479,7 +479,7 @@ fn failed<'js>(ctx: &Ctx<'js>, dial: &Dial, failures: Vec<Failure>) -> Result<Va
     return Ok(errors.remove(0));
   }
   let first = errors.first().and_then(Value::as_object).cloned();
-  let class: rquickjs::function::Constructor<'js> = ctx.globals().read("AggregateError")?;
+  let class: rquickjs::function::Constructor<'js> = crate::utils::primordials::original(ctx, "AggregateError")?;
   let error: Object<'js> = class.construct((errors,))?;
   if let Some(first) = first {
     error.write("code", first.read::<Value<'js>>("code")?)?;

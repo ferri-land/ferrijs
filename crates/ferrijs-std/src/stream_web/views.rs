@@ -23,10 +23,10 @@ pub(super) struct Views<'js> {
 
 impl<'js> Views<'js> {
   pub fn new(ctx: &Ctx<'js>) -> Result<Self> {
-    let reflect: Object<'js> = crate::utils::primordials::language(ctx, "Object")?;
+    let reflect: Object<'js> = crate::utils::primordials::original(ctx, "Object")?;
     let describe: rquickjs::Function<'js> = reflect.get("getOwnPropertyDescriptor")?;
     let part = |class: &str| -> Result<(Value<'js>, Object<'js>)> {
-      let class: Object<'js> = crate::utils::primordials::language(ctx, class)?;
+      let class: Object<'js> = crate::utils::primordials::original(ctx, class)?;
       Ok((class.clone().into_value(), class.get("prototype")?))
     };
     let getter = |of: &Object<'js>, name: &str| -> Result<Value<'js>> {

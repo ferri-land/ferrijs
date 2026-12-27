@@ -688,10 +688,10 @@ fn end_after<'js>(child: &Object<'js>, ms: f64, kill: Value<'js>) -> Result<()> 
     child.set("timedOut", killed)?;
     call.undefined()
   })?;
-  let set: Function<'js> = ctx.globals().get("setTimeout")?;
+  let set: Function<'js> = crate::utils::primordials::original(ctx, "setTimeout")?;
   let timer: Value<'js> = set.call((late, ms))?;
   let stop = native(ctx, "", 0, &[timer], |call| {
-    let clear: Function<'_> = call.ctx().globals().get("clearTimeout")?;
+    let clear: Function<'_> = crate::utils::primordials::original(call.ctx(), "clearTimeout")?;
     clear.call::<_, ()>((call.held(0),))?;
     call.undefined()
   })?;
@@ -771,7 +771,7 @@ const METHODS: &[(&str, i32, Native)] = &[
 
 pub(super) fn define<'js>(ctx: &Ctx<'js>, loaded: &Loaded<'js>) -> Result<Function<'js>> {
   methods(&loaded.child, true, METHODS)?;
-  let symbols: Object<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
+  let symbols: Object<'js> = crate::utils::primordials::original(ctx, "Symbol")?;
   let dispose: Value<'js> = symbols.get("dispose")?;
   if dispose.is_symbol() {
     let body = native(ctx, "[Symbol.dispose]", 0, &[], DISPOSE)?;

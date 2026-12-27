@@ -268,7 +268,7 @@ fn filter<'js>(ctx: &Ctx<'js>, stream: Value<'js>, function: Value<'js>, given: 
 
 /// A symbol of ours that stands for no value.
 fn nothing<'js>(ctx: &Ctx<'js>) -> Result<Value<'js>> {
-  let symbol: Function<'js> = crate::utils::primordials::language::<Object<'js>>(ctx, "Symbol")?.get("for")?;
+  let symbol: Function<'js> = crate::utils::primordials::original::<Object<'js>>(ctx, "Symbol")?.get("for")?;
   symbol.call(("ferrijs.stream.nothing",))
 }
 
@@ -404,8 +404,7 @@ fn reduce<'js>(call: &Call<'_, 'js>) -> Result<Value<'js>> {
     {
       return give_up(&ctx, &stream, signal).await;
     }
-    let class: rquickjs::function::Constructor<'js> = ctx.globals().get("AbortController")?;
-    let controller: Object<'js> = class.construct(())?;
+    let controller = crate::abort::controller(&ctx)?;
     let options = Object::new(ctx.clone())?;
     options.write("signal", controller.read::<Value<'js>>("signal")?)?;
     let abort = controller.read::<Value<'js>>("abort")?;

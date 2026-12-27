@@ -354,7 +354,7 @@ fn shown<'js>(ctx: &Ctx<'js>, tokens: &[Token]) -> Result<Array<'js>> {
 
 /// The arguments of this process after its script's name.
 fn of_process<'js>(ctx: &Ctx<'js>) -> Result<Value<'js>> {
-  let process: Value<'js> = ctx.globals().get("process")?;
+  let process: Value<'js> = crate::utils::primordials::original(ctx, "process")?;
   let rest = Array::new(ctx.clone())?;
   if let Some(process) = process.as_object()
     && let Some(args) = process.get::<_, Option<Array<'js>>>("argv")?

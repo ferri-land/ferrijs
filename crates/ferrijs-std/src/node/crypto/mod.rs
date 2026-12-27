@@ -397,7 +397,7 @@ fn build<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
         .configurable(),
     )?;
   }
-  let web: Object<'js> = ctx.globals().get("crypto")?;
+  let web: Object<'js> = crate::utils::primordials::original(ctx, "crypto")?;
   module.set("subtle", web.get::<_, Value<'js>>("subtle")?)?;
   module.set("webcrypto", web)?;
   crate::utils::userdata::keep(ctx, Loaded(Rc::clone(&kept)));

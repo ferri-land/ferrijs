@@ -123,7 +123,7 @@ impl Fault {
     let Some((library, reason)) = self.said else {
       return crate::node::make_error(ctx, self.class, self.code.as_deref(), &self.message);
     };
-    let class: rquickjs::function::Constructor<'js> = ctx.globals().get(self.class)?;
+    let class: rquickjs::function::Constructor<'js> = crate::utils::primordials::original(ctx, self.class)?;
     let error: Object<'js> = class.construct((self.message.as_str(),))?;
     if self.stack {
       let stack = Array::new(ctx.clone())?;

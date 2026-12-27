@@ -133,7 +133,7 @@ pub(super) fn install_asymmetric_factories<'js>(ctx: &Ctx<'js>, target: &Object<
       let obj = Object::new(ctx.clone())?;
       if let Some(s) = pat.as_string() {
         // `new RegExp(sample)`, which throws for one that is none.
-        let class: rquickjs::function::Constructor<'js> = ferrijs::std::utils::primordials::language(&ctx, "RegExp")?;
+        let class: rquickjs::function::Constructor<'js> = ferrijs::std::utils::primordials::original(&ctx, "RegExp")?;
         class.construct::<_, Value<'js>>((s.clone(),))?;
         obj.set("regex", s.to_string()?)?;
       } else if let Some(re_obj) = pat.as_object() {

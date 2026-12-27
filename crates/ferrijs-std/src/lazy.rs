@@ -116,6 +116,9 @@ where
 {
   if ctx.userdata::<Lazy>().is_none() {
     crate::utils::userdata::keep(ctx, Lazy::default());
+    if ctx.userdata::<Made<'_>>().is_none() {
+      crate::utils::userdata::keep(ctx, Made::default());
+    }
   }
   let globals = ctx.globals();
   let index = lazy(ctx)?.groups.borrow().len();
@@ -213,6 +216,44 @@ pub fn ensure(ctx: &Ctx<'_>, name: &str) -> Result<()> {
   }
 }
 
+/// What the groups made, for [`made`].
+#[derive(Default)]
+struct Made<'js>(RefCell<Vec<(Box<str>, Value<'js>)>>);
+
+// SAFETY: the values are of the context the userdata is stored on; `Changed` only
+// renames that lifetime.
+#[allow(unsafe_code)]
+unsafe impl<'js> JsLifetime<'js> for Made<'js> {
+  type Changed<'to> = Made<'to>;
+}
+
+/// Keep `names` for [`made`] as they are now, for what installs without a group.
+pub(crate) fn keep(ctx: &Ctx<'_>, names: impl IntoIterator<Item = impl AsRef<str>>) -> Result<()> {
+  if ctx.userdata::<Made<'_>>().is_none() {
+    crate::utils::userdata::keep(ctx, Made::default());
+  }
+  for name in names {
+    let value: Value<'_> = ctx.globals().get(name.as_ref())?;
+    if let Some(made) = ctx.userdata::<Made<'_>>() {
+      made.0.borrow_mut().push((name.as_ref().into(), value));
+    }
+  }
+  Ok(())
+}
+
+/// Global `name` as its group made it, which may have to install for that. None where no
+/// group has it.
+pub(crate) fn made<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Value<'js>>> {
+  ensure(ctx, name)?;
+  let made = ctx.userdata::<Made<'js>>();
+  // One that was defined again is what the later group made.
+  Ok(made.and_then(|made| {
+    let made = made.0.borrow();
+    let found = made.iter().rfind(|(known, _)| **known == *name);
+    found.map(|(_, value)| value.clone())
+  }))
+}
+
 /// Install every group still pending, for a realm that wants the eager
 /// shape after all.
 ///
@@ -286,6 +327,7 @@ fn install_group<'js>(ctx: &Ctx<'js>, index: usize) -> Result<()> {
   }
 
   install(ctx)?;
+  keep(ctx, &names)?;
   if platform {
     let still: Vec<&str> = names
       .iter()

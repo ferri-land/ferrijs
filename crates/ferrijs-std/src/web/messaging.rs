@@ -211,7 +211,7 @@ pub(crate) fn given<'js>(ctx: &Ctx<'js>, options: &Value<'js>) -> Result<Given<'
   if options.is_undefined() || options.is_null() {
     return Ok(given);
   }
-  let symbols: Object<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
+  let symbols: Object<'js> = crate::utils::primordials::original(ctx, "Symbol")?;
   let iterator: Value<'js> = symbols.get("iterator")?;
   let iterator = rquickjs::Atom::from_value(ctx.clone(), &iterator)?;
   let refuse = |name: &str| {
@@ -235,7 +235,7 @@ pub(crate) fn given<'js>(ctx: &Ctx<'js>, options: &Value<'js>) -> Result<Given<'
       return Err(refuse("options.transfer"));
     }
   }
-  let from: Function<'js> = crate::utils::primordials::language::<Object<'js>>(ctx, "Array")?.get("from")?;
+  let from: Function<'js> = crate::utils::primordials::original::<Object<'js>>(ctx, "Array")?.get("from")?;
   let kept = Marked::of(ctx, Mark::Untransferable);
   for item in from.call::<_, Vec<Value<'js>>>((list,))? {
     let is_buffer = class_of(item.as_raw()) == Kind::ArrayBuffer;
@@ -380,7 +380,7 @@ fn hear<'js>(ctx: &Ctx<'js>, own: &Own<'js>, message: Message) -> Result<()> {
   let init = Object::new(ctx.clone())?;
   init.set("data", data)?;
   init.set("ports", ports)?;
-  let class: Constructor<'js> = ctx.globals().get("MessageEvent")?;
+  let class: Constructor<'js> = crate::utils::primordials::original(ctx, "MessageEvent")?;
   let event: Object<'js> = class.construct((kind, init))?;
   tell(own, &event)
 }
@@ -642,7 +642,7 @@ const ROOM: &[(&str, i32, Native)] = &[
     }
     let closed = || {
       let made = (|| {
-        let class: Constructor<'_> = ctx.globals().get("DOMException")?;
+        let class: Constructor<'_> = crate::utils::primordials::original(ctx, "DOMException")?;
         class.construct::<_, Value<'_>>(("BroadcastChannel is closed.", "InvalidStateError"))
       })();
       made.map_or_else(|error| error, |error| ctx.throw(error))

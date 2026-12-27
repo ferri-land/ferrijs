@@ -253,7 +253,7 @@ pub(super) fn promisify<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
   let original = call.arg(0);
   check::function(ctx, &original, "original")?;
   for name in ["setTimeout", "setImmediate"] {
-    let timer: Value<'js> = ctx.globals().get(name)?;
+    let timer: Value<'js> = crate::utils::primordials::original(ctx, name)?;
     if Ref::of(&timer).is(call.arg_ref(0)) {
       return crate::node::timers::timers_promises_object(ctx)?.get(name);
     }

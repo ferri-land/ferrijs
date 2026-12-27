@@ -117,7 +117,7 @@ impl<'c, 'js> Cloning<'c, 'js> {
   }
 
   fn global(&self, name: &str) -> Result<Function<'js>> {
-    crate::utils::primordials::language(self.ctx, name)
+    crate::utils::primordials::original(self.ctx, name)
   }
 
   fn construct(&self, name: &str, args: &[Ref<'_, 'c>]) -> Result<Own<'c>> {
@@ -272,7 +272,7 @@ impl<'c, 'js> Cloning<'c, 'js> {
     let given = value.to_value(self.ctx);
     if let Ok(error) = Class::<DOMException>::from_value(&given) {
       let error = error.borrow();
-      let class: Constructor<'js> = self.ctx.globals().get("DOMException")?;
+      let class: Constructor<'js> = crate::utils::primordials::original(self.ctx, "DOMException")?;
       return Ok(self.own(class.construct((error.message(), error.name()))?));
     }
     if let Ok(file) = Class::<File<'js>>::from_value(&given) {

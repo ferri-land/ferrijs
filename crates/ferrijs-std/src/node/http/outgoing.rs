@@ -274,7 +274,7 @@ const SET_HEADERS: Native = |call| {
     }
     // `Headers` gives each cookie on its own, and to set one would drop the last.
     let cookies = Array::new(m.ctx.clone())?;
-    let from: Function<'_> = m.ctx.globals().read::<Object<'_>>("Array")?.read("from")?;
+    let from: Function<'_> = crate::utils::primordials::original::<Object<'_>>(m.ctx, "Array")?.read("from")?;
     for pair in from.call::<_, Array<'_>>((given,))?.iter::<Array<'_>>() {
       let pair = pair?;
       let (name, value): (Value<'_>, Value<'_>) = (pair.get(0)?, pair.get(1)?);

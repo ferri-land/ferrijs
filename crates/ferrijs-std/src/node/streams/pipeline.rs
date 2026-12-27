@@ -1,6 +1,5 @@
 //! Node's `internal/streams/pipeline`.
 
-use rquickjs::function::Constructor;
 use rquickjs::{Ctx, Object, Result, Value};
 
 use super::destroy::{destroyer, stream_destroyed};
@@ -220,8 +219,7 @@ pub(super) fn pipeline<'a, 'js>(
   record.slot(CALLBACK).put(k.here(callback).to_own());
   record.slot(DESTROYS).put(engine.list(&[])?);
   record.slot(CLEANUPS).put(engine.list(&[])?);
-  let controller: Constructor<'js> = k.ctx.globals().get("AbortController")?;
-  let controller: Object<'js> = controller.construct(())?;
+  let controller = crate::abort::controller(k.ctx)?;
   let signal: Value<'js> = controller.read("signal")?;
   record
     .slot(CONTROLLER)
@@ -807,7 +805,7 @@ pub(super) fn define<'js>(exports: &Object<'js>, promises: &Object<'js>) -> Resu
   })?;
   let later = native(ctx, "pipeline", 0, &[], later)?;
   let symbol: rquickjs::Function<'js> =
-    crate::utils::primordials::language::<Object<'js>>(ctx, "Symbol")?.get("for")?;
+    crate::utils::primordials::original::<Object<'js>>(ctx, "Symbol")?.get("for")?;
   make.set(
     symbol.call::<_, Value<'js>>(("nodejs.util.promisify.custom",))?,
     later.clone(),

@@ -99,7 +99,7 @@ async fn buffer<'js>(ctx: Ctx<'js>, stream: Value<'js>) -> Result<Value<'js>> {
 
 async fn blob<'js>(ctx: Ctx<'js>, stream: Value<'js>) -> Result<Value<'js>> {
   let buffer = array_buffer(ctx.clone(), stream).await?;
-  let blob: rquickjs::function::Constructor<'js> = ctx.globals().get("Blob")?;
+  let blob: rquickjs::function::Constructor<'js> = crate::utils::primordials::original(&ctx, "Blob")?;
   blob.construct((vec![buffer],))
 }
 

@@ -274,7 +274,7 @@ impl std::fmt::Debug for ProcessOptions {
 ///
 /// When the host installed no `process` global.
 pub fn process_object<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
-  ctx.globals().get("process")
+  crate::utils::primordials::original(ctx, "process")
 }
 
 /// Install `globalThis.process`. Called once per realm (the values are
@@ -731,7 +731,7 @@ fn write<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
     let text = String::from_utf8_lossy(&bytes);
     // The last newline is the console's own to add.
     let text = text.strip_suffix('\n').unwrap_or(&text);
-    let console: Object<'js> = ctx.globals().get("console")?;
+    let console: Object<'js> = crate::utils::primordials::original(ctx, "console")?;
     let print: Function<'js> = console.get(level)?;
     print.call::<_, Value<'js>>((rquickjs::function::This(console), text))?;
   }
@@ -773,7 +773,7 @@ fn emit_warning<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
   is_text(&kind, "type")?;
   is_text(&code, "code")?;
   let warning = if given.is_string() {
-    let class: rquickjs::function::Constructor<'js> = crate::utils::primordials::language(ctx, "Error")?;
+    let class: rquickjs::function::Constructor<'js> = crate::utils::primordials::original(ctx, "Error")?;
     let warning: Object<'js> = class.construct((given,))?;
     let named = kind.is_string() && !text_of(&kind)?.is_empty();
     if named {
@@ -821,7 +821,7 @@ fn emit_warning<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
         Some(text_of(&value)?)
       })
     };
-    if let Some(console) = call.ctx().globals().get::<_, Option<Object<'_>>>("console")? {
+    if let Some(console) = crate::utils::primordials::original::<Option<Object<'_>>>(call.ctx(), "console")? {
       let code = part("code")?.map_or_default(|code| format!("[{code}] "));
       let detail = part("detail")?.map_or_default(|detail| format!("\n{detail}"));
       let (name, message) = (part("name")?.unwrap_or_default(), part("message")?.unwrap_or_default());
@@ -1022,7 +1022,7 @@ pub(crate) fn is_exiting(ctx: &Ctx<'_>) -> bool {
 /// that never resolves.
 fn uncatchable_exit(ctx: &Ctx<'_>, code: i32) -> rquickjs::Error {
   let built = (|| -> rquickjs::Result<Value<'_>> {
-    let ctor: rquickjs::function::Constructor<'_> = crate::utils::primordials::language(ctx, "Error")?;
+    let ctor: rquickjs::function::Constructor<'_> = crate::utils::primordials::original(ctx, "Error")?;
     let error: Object<'_> = ctor.construct((format!("process.exit({code})"),))?;
     error.set("code", code)?;
     Ok(error.into_value())

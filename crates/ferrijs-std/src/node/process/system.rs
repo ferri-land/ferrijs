@@ -110,7 +110,7 @@ fn refer<'js>(call: &Call<'_, 'js>, name: &str) -> Result<Value<'js>> {
   let Some(object) = given.as_object() else {
     return call.undefined();
   };
-  let symbols: Object<'js> = crate::utils::primordials::language(call.ctx(), "Symbol")?;
+  let symbols: Object<'js> = crate::utils::primordials::original(call.ctx(), "Symbol")?;
   let known: Function<'js> = symbols.get("for")?;
   let mut method: Value<'js> = object.get(known.call::<_, Value<'js>>((format!("nodejs.{name}"),))?)?;
   if method.is_undefined() || method.is_null() {

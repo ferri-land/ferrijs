@@ -633,7 +633,7 @@ pub(super) fn define<'js>(ctx: &Ctx<'js>, prototype: &Object<'js>, state: &Objec
   )?;
   methods(prototype, true, METHODS)?;
   prototype.set("_writev", rquickjs::Null)?;
-  let symbol: Object<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
+  let symbol: Object<'js> = crate::utils::primordials::original(ctx, "Symbol")?;
   let shared: Function<'js> = symbol.get("for")?;
   let rejection: Value<'js> = shared.call(("nodejs.rejection",))?;
   prototype.set(

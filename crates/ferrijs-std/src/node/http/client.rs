@@ -62,7 +62,7 @@ fn url_options<'js>(http: &Http<'js>, url: &Object<'js>) -> Result<Object<'js>> 
   }
   let (user, password) = (part("username")?, part("password")?);
   if !user.is_empty() || !password.is_empty() {
-    let decode: Function<'js> = ctx.globals().read("decodeURIComponent")?;
+    let decode: Function<'js> = crate::utils::primordials::original(ctx, "decodeURIComponent")?;
     let (user, password): (String, String) = (decode.call((user,))?, decode.call((password,))?);
     options.write("auth", format!("{user}:{password}"))?;
   }
@@ -94,7 +94,7 @@ pub(super) fn wanted<'js>(ctx: &Ctx<'js>, args: [Value<'js>; 3]) -> Result<Wante
   let [input, mut options, mut callback] = args;
   let mut from = None;
   if input.is_string() {
-    let class: Constructor<'js> = ctx.globals().read("URL")?;
+    let class: Constructor<'js> = crate::utils::primordials::original(ctx, "URL")?;
     from = Some(url_options(&http, &class.construct::<_, Object<'js>>((input,))?)?);
   } else if is_url(&input)? {
     from = Some(url_options(&http, &input.get()?)?);

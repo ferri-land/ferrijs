@@ -38,7 +38,7 @@ use tokio::time::Instant;
 
 use crate::node::{async_context, check};
 use crate::utils::native::{Call, class, methods, native};
-use crate::utils::primordials::language;
+use crate::utils::primordials::original;
 
 /// Past this nesting depth the HTML spec raises a sub-4ms delay to 4ms.
 /// It is what stops `setTimeout(f, 0)` recursion from spinning the loop
@@ -168,7 +168,7 @@ fn prototype_of<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Object<'js>> {
     timers.clear(&timer);
     call.undefined()
   })?;
-  let symbol: Value<'js> = language::<Object<'js>>(ctx, "Symbol")?.get("dispose")?;
+  let symbol: Value<'js> = original::<Object<'js>>(ctx, "Symbol")?.get("dispose")?;
   prototype.prop(symbol, Property::from(dispose).configurable().writable())?;
   Ok(prototype)
 }
@@ -600,5 +600,7 @@ pub fn install(ctx: &Ctx<'_>) -> Result<()> {
         call.undefined()
       }),
     ],
-  )
+  )?;
+  let timers = crate::node::timers::TIMERS_MEMBERS;
+  crate::lazy::keep(ctx, timers.iter().filter(|name| **name != "promises"))
 }

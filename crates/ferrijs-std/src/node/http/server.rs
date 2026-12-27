@@ -186,7 +186,7 @@ fn keep_checking<'js>(server: &Object<'js>) -> Result<()> {
     check_late(&call.held_as(0)?)?;
     call.undefined()
   })?;
-  let set: Function<'js> = ctx.globals().read("setInterval")?;
+  let set: Function<'js> = crate::utils::primordials::original(ctx, "setInterval")?;
   let every: Value<'js> = server.read("connectionsCheckingInterval")?;
   let timer: Object<'js> = set.call((look, every))?;
   invoke(&timer, "unref", &[])?;
@@ -203,7 +203,7 @@ fn stop_checking(server: &Object<'_>) -> Result<()> {
 }
 
 fn clear<'js>(ctx: &Ctx<'js>, how: &str, timer: Value<'js>) -> Result<()> {
-  let clear: Function<'js> = ctx.globals().get(how)?;
+  let clear: Function<'js> = crate::utils::primordials::original(ctx, how)?;
   clear.call::<_, Value<'js>>((timer,)).map(drop)
 }
 
@@ -1262,7 +1262,7 @@ pub(super) fn close<'js>(
     keep_open(&server)?;
     invoke(&server, "closeAllConnections", &[])
   })?;
-  let set: Function<'js> = ctx.globals().read("setTimeout")?;
+  let set: Function<'js> = crate::utils::primordials::original(ctx, "setTimeout")?;
   let timer: Object<'js> = set.call((late, limit))?;
   invoke(&timer, "unref", &[])?;
   let kept = Array::new(ctx.clone())?;

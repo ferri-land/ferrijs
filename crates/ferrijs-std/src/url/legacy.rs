@@ -301,7 +301,7 @@ impl<'js> Url<'js> {
       .collect();
     rest.replace_range(..end, "");
     if let Some(at) = host.rfind('@') {
-      let decode: Function<'js> = ctx.globals().get("decodeURIComponent")?;
+      let decode: Function<'js> = crate::utils::primordials::original(ctx, "decodeURIComponent")?;
       self.auth = Some(decode.call((&host[..at],))?);
       host.drain(..=at);
     }

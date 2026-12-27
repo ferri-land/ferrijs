@@ -401,7 +401,7 @@ impl Thing {
         Ok(Class::instance(ctx.clone(), file)?.into_value())
       },
       Self::Exception(message, name) => {
-        let class: rquickjs::function::Constructor<'js> = ctx.globals().get("DOMException")?;
+        let class: rquickjs::function::Constructor<'js> = crate::utils::primordials::original(ctx, "DOMException")?;
         class.construct((message, name))
       },
       #[cfg(feature = "crypto")]

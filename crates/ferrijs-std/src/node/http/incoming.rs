@@ -449,8 +449,7 @@ const SIGNAL: Native = |call| {
   if let Some(controller) = known.as_object() {
     return controller.read("signal");
   }
-  let class: Constructor<'_> = ctx.globals().read("AbortController")?;
-  let controller: Object<'_> = class.construct(())?;
+  let controller = crate::abort::controller(ctx)?;
   message.prop(
     "_abortController",
     Property::from(controller.clone()).writable().configurable(),
@@ -622,10 +621,8 @@ fn stream_methods<'js>(ctx: &Ctx<'js>, prototype: &Object<'js>, readable: &Objec
   let iterate = native(ctx, "[Symbol.asyncIterator]", 0, &[own], through)?;
   prototype.prop(symbol, Property::from(iterate).writable().configurable())?;
 
-  let describe: Function<'js> = ctx
-    .globals()
-    .read::<Object<'js>>("Object")?
-    .read("getOwnPropertyDescriptor")?;
+  let describe: Function<'js> =
+    crate::utils::primordials::original::<Object<'js>>(ctx, "Object")?.read("getOwnPropertyDescriptor")?;
   for name in STREAMED_FIELDS {
     let own: Value<'js> = describe.call((readable.clone(), *name))?;
     let part = |part: &str| match own.as_object() {

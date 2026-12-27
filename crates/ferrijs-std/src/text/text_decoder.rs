@@ -315,7 +315,7 @@ pub(crate) fn is_buffer_source(chunk: &Value<'_>) -> bool {
   is_memory
     || chunk.as_object().is_some_and(|object| {
       let view: Result<rquickjs::function::Constructor<'_>> =
-        crate::utils::primordials::language(chunk.ctx(), "DataView");
+        crate::utils::primordials::original(chunk.ctx(), "DataView");
       view.is_ok_and(|view| object.is_instance_of(&view))
     })
 }

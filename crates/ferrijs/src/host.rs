@@ -755,7 +755,7 @@ impl<K> WeakIdentityCache<K> {
     if let (Some(ctor), Some(deref)) = (&self.weak_ref_ctor, &self.deref_fn) {
       return Ok((ctor.clone().restore(ctx)?, deref.clone().restore(ctx)?));
     }
-    let ctor: Constructor<'js> = ferrijs_std::utils::primordials::language(ctx, "WeakRef")?;
+    let ctor: Constructor<'js> = ferrijs_std::utils::primordials::original(ctx, "WeakRef")?;
     let proto: Object<'js> = ctor.get("prototype")?;
     let deref: Function<'js> = proto.get("deref")?;
     self.weak_ref_ctor = Some(Persistent::save(ctx, ctor.clone()));

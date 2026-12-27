@@ -947,7 +947,7 @@ impl<'c, 'js> Writer<'c, 'js, '_> {
 
 /// An `ArrayBuffer` of these bytes that may grow as far as `limit`.
 pub(crate) fn growing<'js>(ctx: &Ctx<'js>, bytes: &[u8], limit: usize) -> Result<Value<'js>> {
-  let class: Constructor<'js> = crate::utils::primordials::language(ctx, "ArrayBuffer")?;
+  let class: Constructor<'js> = crate::utils::primordials::original(ctx, "ArrayBuffer")?;
   let options = Object::new(ctx.clone())?;
   #[allow(clippy::cast_precision_loss)] // One past 2^53 is refused all the same.
   options.set("maxByteLength", limit as f64)?;
@@ -973,7 +973,7 @@ fn fill(buffer: &Object<'_>, bytes: &[u8]) {
 /// How V8 names a value that it cannot clone.
 pub(crate) fn shown<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> String {
   if value.is_symbol() || value.is_function() {
-    let shown = crate::utils::primordials::language::<Function<'js>>(ctx, "String")
+    let shown = crate::utils::primordials::original::<Function<'js>>(ctx, "String")
       .and_then(|string| string.call::<_, Value<'js>>((value.clone(),)))
       .and_then(|shown| text_of(&shown));
     return shown.unwrap_or_else(|_| {
@@ -1233,7 +1233,7 @@ impl<'c, 'js> Reader<'c, 'js, '_> {
   }
 
   fn global(&self, name: &str) -> Result<Own<'c>> {
-    let class: Value<'js> = crate::utils::primordials::language(self.ctx, name)?;
+    let class: Value<'js> = crate::utils::primordials::original(self.ctx, name)?;
     Ok(Own::from_value(class, self.engine))
   }
 

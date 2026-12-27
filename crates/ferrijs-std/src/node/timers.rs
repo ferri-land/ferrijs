@@ -26,7 +26,7 @@ pub const TIMERS_PROMISES_MEMBERS: &[&str] = &["scheduler", "setImmediate", "set
 pub fn timers_object<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
   let timers = Object::new(ctx.clone())?;
   for name in TIMERS_MEMBERS {
-    if let Ok(value) = ctx.globals().get::<_, Value<'js>>(*name)
+    if let Ok(value) = crate::utils::primordials::original::<Value<'js>>(ctx, name)
       && !value.is_undefined()
     {
       timers.set(*name, value)?;

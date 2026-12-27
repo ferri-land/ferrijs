@@ -71,7 +71,7 @@ pub fn cwd(ctx: &Ctx<'_>) -> Arc<str> {
     return Arc::clone(&c.0);
   }
   let from_js: rquickjs::Result<String> = (|| {
-    let process: Object<'_> = ctx.globals().get("process")?;
+    let process: Object<'_> = crate::utils::primordials::original(ctx, "process")?;
     let cwd_fn: rquickjs::Function<'_> = process.get("cwd")?;
     cwd_fn.call(())
   })();
@@ -496,7 +496,7 @@ fn posix_cwd(cwd: &str) -> Cow<'_, str> {
 /// Windows' per-drive working directory, `process.env['=C:']`, which
 /// `cmd.exe` keeps and Node consults for a drive-relative path.
 fn drive_cwd(ctx: &Ctx<'_>, drive: &str) -> Option<String> {
-  let process: Object<'_> = ctx.globals().get("process").ok()?;
+  let process: Object<'_> = crate::utils::primordials::original(ctx, "process").ok()?;
   let env: Object<'_> = process.get("env").ok()?;
   env
     .get::<_, Option<String>>(format!("={drive}"))

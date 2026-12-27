@@ -142,7 +142,7 @@ fn gather<'js>(call: &Call<'_, 'js>, at: usize) -> Result<Value<'js>> {
   let stream: Object<'js> = own.borrow().child.get(NAMES[at])?;
   let encoding: Value<'js> = stream.get("readableEncoding")?;
   let length = if chunk.is_string() {
-    let buffer: Object<'js> = ctx.globals().get("Buffer")?;
+    let buffer: Object<'js> = crate::utils::primordials::original(ctx, "Buffer")?;
     let length = invoke(&buffer, "byteLength", &[chunk.clone(), encoding])?;
     crate::node::check::int(&length).and_then(|length| usize::try_from(length).ok())
   } else {
@@ -158,7 +158,7 @@ fn gather<'js>(call: &Call<'_, 'js>, at: usize) -> Result<Value<'js>> {
   let room = most.saturating_sub(before);
   let whole: Object<'js> = if chunk.is_string() {
     apply(
-      &crate::utils::primordials::language(ctx, "Object")?,
+      &crate::utils::primordials::original(ctx, "Object")?,
       &call.undefined()?,
       &[chunk],
     )?
@@ -198,7 +198,7 @@ fn joined<'js>(ctx: &Ctx<'js>, own: &Own<'js>, at: usize) -> Result<Value<'js>> 
       &[rquickjs::String::from_str(ctx.clone(), "")?.into_value()],
     );
   }
-  let buffer: Object<'js> = ctx.globals().get("Buffer")?;
+  let buffer: Object<'js> = crate::utils::primordials::original(ctx, "Buffer")?;
   invoke(&buffer, "concat", &[list])
 }
 
@@ -209,7 +209,7 @@ fn finish<'js>(ctx: &Ctx<'js>, own: &Own<'js>, ended: Option<[Value<'js>; 2]>) -
   }
   let timer = own.borrow_mut().timer.take();
   if let Some(timer) = timer {
-    let clear: Function<'js> = ctx.globals().get("clearTimeout")?;
+    let clear: Function<'js> = crate::utils::primordials::original(ctx, "clearTimeout")?;
     clear.call::<_, ()>((timer,))?;
   }
   let Some(callback) = own.borrow_mut().callback.take() else {
@@ -235,7 +235,7 @@ fn finish<'js>(ctx: &Ctx<'js>, own: &Own<'js>, ended: Option<[Value<'js>; 2]>) -
       Some(stderr) => text_of(&invoke(stderr, "toString", &[])?)?,
       None => text_of(&stderr)?,
     };
-    let class: rquickjs::function::Constructor<'js> = crate::utils::primordials::language(ctx, "Error")?;
+    let class: rquickjs::function::Constructor<'js> = crate::utils::primordials::original(ctx, "Error")?;
     let error: Object<'js> = class.construct((format!("Command failed: {command}\n{shown}"),))?;
     let [code, signal] = ended.unwrap_or([undefined.clone(), undefined.clone()]);
     match crate::node::check::int(&code).filter(|code| *code < 0) {
@@ -288,7 +288,7 @@ fn exec_given<'js>(ctx: &Ctx<'js>, given: Given<'js>) -> Result<Value<'js>> {
   if !options.contains_key("encoding")? {
     encoding = rquickjs::String::from_str(ctx.clone(), "utf8")?.into_value();
   }
-  let buffer: Object<'js> = ctx.globals().get("Buffer")?;
+  let buffer: Object<'js> = crate::utils::primordials::original(ctx, "Buffer")?;
   let is_known = encoding.is_string()
     && text_of(&encoding)? != "buffer"
     && check::truthy(&invoke(&buffer, "isEncoding", std::slice::from_ref(&encoding))?)?;
@@ -334,7 +334,7 @@ fn exec_given<'js>(ctx: &Ctx<'js>, given: Given<'js>) -> Result<Value<'js>> {
       child.set("timedOut", killed)?;
       call.undefined()
     })?;
-    let set: Function<'js> = ctx.globals().get("setTimeout")?;
+    let set: Function<'js> = crate::utils::primordials::original(ctx, "setTimeout")?;
     let timer: Value<'js> = set.call((late, timeout))?;
     own.borrow_mut().timer = Some(timer);
   }

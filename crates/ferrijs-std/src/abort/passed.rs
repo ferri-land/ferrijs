@@ -75,7 +75,7 @@ impl<'js> FromParam<'js> for CallSignal<'js> {
 }
 
 fn prepare<'js>(ctx: &Ctx<'js>, prototype: &Object<'js>) -> Result<()> {
-  let object: Object<'js> = crate::utils::primordials::language(ctx, "Object")?;
+  let object: Object<'js> = crate::utils::primordials::original(ctx, "Object")?;
   let describe: Function<'js> = object.get("getOwnPropertyDescriptor")?;
   for name in prototype.own_keys::<String>(Filter::new().string()) {
     let name = name?;

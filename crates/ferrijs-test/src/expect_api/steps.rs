@@ -123,7 +123,7 @@ pub(super) fn install_matcher_steps<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()>
     let made = step_of(call.ctx(), &name, call.arg(1), call.arg(2).as_bool() == Some(true))?;
     Ok(made.into_value())
   })?;
-  let object_global: Object<'js> = ferrijs::std::utils::primordials::language(ctx, "Object")?;
+  let object_global: Object<'js> = ferrijs::std::utils::primordials::original(ctx, "Object")?;
   let own_names: Function<'js> = object_global.get("getOwnPropertyNames")?;
   for (proto, polled) in [
     (Class::<ExpectJs>::prototype(ctx)?, false),
@@ -152,7 +152,7 @@ pub(super) fn install_matcher_steps<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()>
 /// `_matcherStep` (used when an external host registers extra matchers on
 /// `Expect.prototype`).
 pub(super) fn wrap_unstepped_prototype_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> rquickjs::Result<()> {
-  let object_global: Object<'js> = ferrijs::std::utils::primordials::language(ctx, "Object")?;
+  let object_global: Object<'js> = ferrijs::std::utils::primordials::original(ctx, "Object")?;
   let own_names: Function<'js> = object_global.get("getOwnPropertyNames")?;
   let names: Vec<String> = own_names.call((proto.clone(),))?;
   for name in names.into_iter().filter(|n| n.starts_with("to")) {

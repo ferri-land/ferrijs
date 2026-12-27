@@ -52,7 +52,7 @@ fn write_view<'js>(
 ) -> Result<()> {
   let is = kind(Ref::of(view));
   let object: Object<'js> = view.get()?;
-  let class: Value<'js> = ctx.globals().get("Buffer")?;
+  let class: Value<'js> = crate::utils::primordials::original(ctx, "Buffer")?;
   let own = if is == Kind::Uint8Array && object.get::<_, Value<'js>>("constructor")? == class {
     None
   } else {
@@ -90,7 +90,7 @@ fn read_view<'js>(ctx: &Ctx<'js>, from: &mut Unread, buffer: &Value<'js>) -> Res
   };
   let width = width(Some(*own));
   let class: rquickjs::function::Constructor<'js> =
-    crate::utils::primordials::language(ctx, own.view().unwrap_or_default())?;
+    crate::utils::primordials::original(ctx, own.view().unwrap_or_default())?;
   if start.is_multiple_of(width) {
     return class.construct((memory, start, length / width));
   }
@@ -552,7 +552,7 @@ pub(super) fn install<'js>(exports: &Object<'js>) -> Result<()> {
   let ctx = exports.ctx();
   let writes = Object::new(ctx.clone())?;
   methods(&writes, true, WRITES)?;
-  let error: Value<'js> = crate::utils::primordials::language(ctx, "Error")?;
+  let error: Value<'js> = crate::utils::primordials::original(ctx, "Error")?;
   let plain = Property::from(error).writable().enumerable().configurable();
   writes.prop("_getDataCloneError", plain)?;
   let writer = class(ctx, "Serializer", 0, &writes, &[], |call| {

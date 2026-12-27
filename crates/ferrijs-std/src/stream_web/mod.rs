@@ -400,7 +400,7 @@ const CLASSES: [Defined; 13] = [
 
 impl<'js> Web<'js> {
   fn new(ctx: &Ctx<'js>) -> Result<Self> {
-    let symbol: Object<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
+    let symbol: Object<'js> = crate::utils::primordials::original(ctx, "Symbol")?;
     let known = |name: &str| Name::of(&symbol.get::<_, Value<'js>>(name)?);
     let mut prototypes = Vec::with_capacity(CLASSES.len());
     for defined in &CLASSES {
@@ -435,7 +435,7 @@ impl<'js> Web<'js> {
       iterators: Kind::define(ctx)?,
       iterator: std::cell::OnceCell::new(),
       null: Value::new_null(ctx.clone()),
-      plain: crate::utils::primordials::language::<Object<'js>>(ctx, "Object")?.get("prototype")?,
+      plain: crate::utils::primordials::original::<Object<'js>>(ctx, "Object")?.get("prototype")?,
       size_bytes: native(ctx, "size", 1, &[], strategy::SIZE_BYTES)?.into_value(),
       size_one: native(ctx, "size", 0, &[], strategy::SIZE_ONE)?.into_value(),
       views: views::Views::new(ctx)?,

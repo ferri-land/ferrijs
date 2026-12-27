@@ -38,7 +38,7 @@ fn hidden<'js>(ctx: &Ctx<'js>) -> Result<std::rc::Rc<Hidden<'js>>> {
   if let Some(loaded) = ctx.userdata::<Loaded<'js>>() {
     return Ok(std::rc::Rc::clone(&loaded.0));
   }
-  let make: Function<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
+  let make: Function<'js> = crate::utils::primordials::original(ctx, "Symbol")?;
   let symbol = |name: &str| make.call::<_, Symbol<'js>>((name,));
   let made = std::rc::Rc::new(Hidden {
     fs: symbol("kFs")?,
@@ -744,7 +744,7 @@ fn write_through<'js>(
     }
     let vectored = call.held_ref(5).is_true();
     let rest = if vectored {
-      let buffer: Object<'_> = ctx.globals().get("Buffer")?;
+      let buffer: Object<'_> = crate::utils::primordials::original(ctx, "Buffer")?;
       let joined: Object<'_> = buffer.get::<_, Function<'_>>("concat")?.call((call.arg(2),))?;
       rest_of(&joined, count)?
     } else {

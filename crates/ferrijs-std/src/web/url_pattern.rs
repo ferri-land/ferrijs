@@ -102,7 +102,7 @@ fn invalid(ctx: &Ctx<'_>, error: &urlpattern::Error) -> rquickjs::Error {
 }
 
 fn compile<'js>(ctx: &Ctx<'js>, source: &str, ignore_case: bool) -> Result<Object<'js>> {
-  let class: Constructor<'js> = crate::utils::primordials::language(ctx, "RegExp")?;
+  let class: Constructor<'js> = crate::utils::primordials::original(ctx, "RegExp")?;
   class.construct((source, if ignore_case { "iv" } else { "v" }))
 }
 
@@ -152,7 +152,7 @@ fn make<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
       let cause = crate::utils::native::caught(ctx, error)?;
       let options = Object::new(ctx.clone())?;
       options.set("cause", cause)?;
-      let class: Constructor<'js> = crate::utils::primordials::language(ctx, "TypeError")?;
+      let class: Constructor<'js> = crate::utils::primordials::original(ctx, "TypeError")?;
       let message = format!("Invalid {name} pattern '{}'", part.pattern_string);
       Err(ctx.throw(class.construct((message, options))?))
     })?;

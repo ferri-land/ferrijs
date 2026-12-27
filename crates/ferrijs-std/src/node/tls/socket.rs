@@ -563,7 +563,7 @@ const ARRIVED: Native = |call| {
   let options: Object<'_> = server.get("_tls")?;
   let patience: Value<'_> = options.get("handshakeTimeout")?;
   let patience = patience.as_number().unwrap_or(120_000.0);
-  let set: Function<'_> = ctx.globals().get("setTimeout")?;
+  let set: Function<'_> = crate::utils::primordials::original(ctx, "setTimeout")?;
   let late = native(ctx, "", 0, &[socket.clone().into_value()], |call| {
     let thrown = coded(
       call.ctx(),
@@ -613,7 +613,7 @@ const ARRIVED: Native = |call| {
 };
 
 fn stop_timer(call: &Call<'_, '_>) -> Result<()> {
-  let clear: Function<'_> = call.ctx().globals().get("clearTimeout")?;
+  let clear: Function<'_> = crate::utils::primordials::original(call.ctx(), "clearTimeout")?;
   clear.call::<_, ()>((call.held(2),))
 }
 

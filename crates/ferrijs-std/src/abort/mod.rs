@@ -35,3 +35,9 @@ pub fn init(ctx: &Ctx<'_>) -> Result<()> {
 
   Ok(())
 }
+
+/// `new AbortController()`, whatever a script made of that name.
+pub(crate) fn controller<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
+  let controller = AbortController::new(ctx.clone())?;
+  Class::instance(ctx.clone(), controller)?.into_value().get()
+}

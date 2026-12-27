@@ -231,7 +231,7 @@ pub(super) fn as_required<'js>(ctx: &Ctx<'js>, namespace: Object<'js>) -> rquick
     let name = name?;
     copy.set(name.as_str(), namespace.get::<_, Value<'js>>(name.as_str())?)?;
   }
-  let tag: Value<'js> = ferrijs_std::utils::primordials::language::<Object<'js>>(ctx, "Symbol")?.get("toStringTag")?;
+  let tag: Value<'js> = ferrijs_std::utils::primordials::original::<Object<'js>>(ctx, "Symbol")?.get("toStringTag")?;
   copy.prop(rquickjs::Atom::from_value(ctx.clone(), &tag)?, Property::from("Module"))?;
   Ok(copy.into_value())
 }

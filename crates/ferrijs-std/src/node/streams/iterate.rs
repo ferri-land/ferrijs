@@ -378,7 +378,7 @@ pub(super) fn prototype<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     rquickjs::object::Property::from(itself).configurable().writable(),
   )?;
   let dispose = native(ctx, "[Symbol.asyncDispose]", 0, &[], |call| ask(&call, RETURN))?;
-  let symbol: Value<'js> = crate::utils::primordials::language::<Object<'js>>(ctx, "Symbol")?.get("asyncDispose")?;
+  let symbol: Value<'js> = crate::utils::primordials::original::<Object<'js>>(ctx, "Symbol")?.get("asyncDispose")?;
   if symbol.is_symbol() {
     prototype.prop(
       symbol,

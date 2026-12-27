@@ -38,7 +38,7 @@ use super::registry::{ModuleRegistry, NativeModule};
 /// Node's `Cannot find module`, for a file of a bundle.
 pub(crate) fn not_found(ctx: &Ctx<'_>, specifier: &str) -> rquickjs::Error {
   let built: rquickjs::Result<Value<'_>> = (|| {
-    let ctor: rquickjs::function::Constructor<'_> = ferrijs_std::utils::primordials::language(ctx, "Error")?;
+    let ctor: rquickjs::function::Constructor<'_> = ferrijs_std::utils::primordials::original(ctx, "Error")?;
     let error: Object<'_> = ctor.construct((format!("Cannot find module '{specifier}'"),))?;
     error.set("code", "MODULE_NOT_FOUND")?;
     Ok(error.into_value())
@@ -325,7 +325,7 @@ fn throw_module_not_found(ctx: &Ctx<'_>, spec: &str, registry: &ModuleRegistry) 
     registry.names().join(", ")
   );
   let built: rquickjs::Result<Value<'_>> = (|| {
-    let ctor: rquickjs::function::Constructor<'_> = ferrijs_std::utils::primordials::language(ctx, "Error")?;
+    let ctor: rquickjs::function::Constructor<'_> = ferrijs_std::utils::primordials::original(ctx, "Error")?;
     let err: Object<'_> = ctor.construct((message.as_str(),))?;
     err.set("code", "MODULE_NOT_FOUND")?;
     Ok(err.into_value())
@@ -728,7 +728,7 @@ fn build_require_fn<'js>(
     // Hidden symbol helper used by bundled CJS wrappers so fallback dynamic
     // `require(...)` and `require.resolve(...)` resolve relative to the CJS
     // file's own directory without requiring `node:module` in `policy.builtins`.
-    let symbol_global: Object<'js> = ferrijs_std::utils::primordials::language(ctx, "Symbol")?;
+    let symbol_global: Object<'js> = ferrijs_std::utils::primordials::original(ctx, "Symbol")?;
     let sym_for: Function<'js> = symbol_global.get("for")?;
     let sym_val: Value<'js> = sym_for.call(("ferrijs.requireForFile",))?;
     let sym_atom = Atom::from_value(ctx.clone(), &sym_val)?;

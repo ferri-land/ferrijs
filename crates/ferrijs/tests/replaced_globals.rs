@@ -82,3 +82,42 @@ async fn replaced_constructors_change_nothing() {
     ])
   );
 }
+
+/// The modules lean on what the runtime made, not on what a test put in its place.
+#[tokio::test]
+async fn replaced_globals_of_the_platform_change_nothing() {
+  let out = eval(
+    r"
+    const [util, url, stream, timers] = ['util', 'url', 'stream', 'timers/promises'].map((name) => require(name));
+    const { blob } = require('node:stream/consumers');
+    const { execFile } = require('node:child_process');
+    const { port1, port2 } = new MessageChannel();
+    const [later, error] = [setTimeout, Error];
+    const names = ['Buffer', 'process', 'setTimeout', 'clearTimeout', 'setImmediate', 'AbortController', 'AbortSignal',
+      'DOMException', 'Blob', 'Headers', 'URL', 'Event', 'MessageEvent', 'CryptoKey', 'performance', 'decodeURIComponent'];
+    for (const name of names) {
+      const broken = function () { throw new error('broken') };
+      broken.prototype = null;
+      Object.defineProperty(globalThis, name, { value: broken, writable: true, configurable: true });
+    }
+    const piped = new Promise((resolve) => stream.pipeline(stream.Readable.from(['x']), async (from) => {
+      let all = '';
+      for await (const part of from) all += part;
+      return all;
+    }, (thrown, all) => resolve(thrown?.message ?? all)));
+    const heard = new Promise((resolve) => { port1.onmessage = ({ data }) => { port1.close(); resolve(data) } });
+    port2.postMessage('posted');
+    return [
+      util.styleText('red', 'x').includes('x'), util.types.isCryptoKey({}), url.parse('http://u%20:p@h/').auth,
+      (await blob(stream.Readable.from(['ab']))).size, await piped, await timers.setTimeout(1, 'late'), await heard,
+      await new Promise((resolve) => execFile('/bin/echo', ['said'], (_, text) => resolve(text.trim()))),
+      typeof later(() => {}, 0),
+    ];
+    ",
+  )
+  .await;
+  assert_eq!(
+    out,
+    json!([true, false, "u :p", 2, "x", "late", "posted", "said", "object"])
+  );
+}

@@ -188,12 +188,14 @@ const LANGUAGE: &[&str] = &[
   "WeakMap",
   "WeakRef",
   "WeakSet",
+  "decodeURIComponent",
+  "encodeURIComponent",
 ];
 
 #[derive(JsLifetime)]
 struct Language<'js>(Vec<Value<'js>>);
 
-/// Keep the globals of the language for [`language`], before a script can replace them.
+/// Keep the globals of the language for [`original`], before a script can replace them.
 pub(crate) fn keep_language(ctx: &Ctx<'_>) -> Result<()> {
   let globals = ctx.globals();
   let kept = LANGUAGE.iter().map(|name| globals.get(*name)).collect::<Result<_>>()?;
@@ -201,20 +203,24 @@ pub(crate) fn keep_language(ctx: &Ctx<'_>) -> Result<()> {
   Ok(())
 }
 
-/// A global of the language, whatever a script has put in its place. One that is not of the
-/// language is read where it is.
+/// A global as this runtime made it, whatever a script has put in its place: one of the
+/// language, or of a [lazy group](crate::lazy). Any other is read where it is.
 ///
 /// # Errors
 ///
 /// When it is not there, or no `T`.
-pub fn language<'js, T: FromJs<'js>>(ctx: &Ctx<'js>, name: &str) -> Result<T> {
+pub fn original<'js, T: FromJs<'js>>(ctx: &Ctx<'js>, name: &str) -> Result<T> {
   let kept = LANGUAGE.binary_search(&name).ok().and_then(|at| {
     let language = ctx.userdata::<Language<'_>>()?;
     language.0.get(at).cloned()
   });
+  let kept = match kept {
+    Some(value) if !value.is_undefined() => Some(value),
+    _ => crate::lazy::made(ctx, name)?,
+  };
   match kept {
-    Some(value) if !value.is_undefined() => T::from_js(ctx, value),
-    _ => ctx.globals().get(name),
+    Some(value) => T::from_js(ctx, value),
+    None => ctx.globals().get(name),
   }
 }
 

@@ -21,7 +21,7 @@ impl<'js> Iterated<'js> {
       Some(object) => object.clone(),
       // A string is iterable, and nothing else that is no object.
       None if value.is_string() => {
-        crate::utils::primordials::language::<Function<'js>>(ctx, "Object")?.call((value.clone(),))?
+        crate::utils::primordials::original::<Function<'js>>(ctx, "Object")?.call((value.clone(),))?
       },
       None => return Err(not_iterable()),
     };

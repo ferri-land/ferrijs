@@ -430,7 +430,7 @@ pub(super) fn define(fs: &Object<'_>) -> Result<()> {
     let root = dir.borrow().root.clone();
     answer_name(call.ctx(), root.as_os_str(), None)
   })?;
-  let symbols: Object<'_> = crate::utils::primordials::language(ctx, "Symbol")?;
+  let symbols: Object<'_> = crate::utils::primordials::original(ctx, "Symbol")?;
   let entries: Value<'_> = prototype.get("entries")?;
   prototype.prop(
     rquickjs::atom::PredefinedAtom::SymbolAsyncIterator,

@@ -473,7 +473,7 @@ pub(super) fn open_as_blob<'js>(given: &Given<'js>) -> Result<Work<'js>> {
       files::read_all(&file, None)
     },
     move |ctx, bytes| {
-      let class: rquickjs::function::Constructor<'js> = ctx.globals().get("Blob")?;
+      let class: rquickjs::function::Constructor<'js> = crate::utils::primordials::original(ctx, "Blob")?;
       let options = Object::new(ctx.clone())?;
       options.set("type", kind)?;
       class.construct((vec![Buffer(bytes).into_js(ctx)?], options))

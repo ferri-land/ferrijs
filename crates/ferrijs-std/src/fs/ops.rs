@@ -612,7 +612,7 @@ fn disposable<'js>(given: &Given<'js>, later: bool) -> Result<Work<'js>> {
       };
       made.set("path", answer_name(ctx, &path, encoding.as_ref())?)?;
       made.set("remove", remove.clone())?;
-      let symbol: Value<'js> = crate::utils::primordials::language::<Object<'js>>(ctx, "Symbol")?.get(symbol)?;
+      let symbol: Value<'js> = crate::utils::primordials::original::<Object<'js>>(ctx, "Symbol")?.get(symbol)?;
       if symbol.is_symbol() {
         made.set(symbol, remove)?;
       }

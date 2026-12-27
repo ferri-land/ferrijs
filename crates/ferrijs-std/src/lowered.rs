@@ -62,7 +62,7 @@ impl ModuleDef for LoweredModule {
 
 pub(crate) fn namespace<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
   let global = |object: &str, name: &str| -> Result<Value<'js>> {
-    crate::utils::primordials::language::<Object<'js>>(ctx, object)?.get(name)
+    crate::utils::primordials::original::<Object<'js>>(ctx, object)?.get(name)
   };
   // Taken now, so that a script that replaces one later is not called.
   let held = [
@@ -70,7 +70,7 @@ pub(crate) fn namespace<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     global("Object", "defineProperty")?,
     global("Reflect", "get")?,
     global("Reflect", "set")?,
-    crate::utils::primordials::language(ctx, "Symbol")?,
+    crate::utils::primordials::original(ctx, "Symbol")?,
   ];
   let helpers = Object::new(ctx.clone())?;
   for (name, length, body) in HELPERS {

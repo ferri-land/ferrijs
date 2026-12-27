@@ -206,7 +206,7 @@ fn build<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
   module.set("Server", socket::define_server(&tls, &net.server.get("constructor")?)?)?;
   // The system keeps its own and does not list them.
   let freeze: rquickjs::Function<'js> =
-    crate::utils::primordials::language::<Object<'js>>(ctx, "Object")?.get("freeze")?;
+    crate::utils::primordials::original::<Object<'js>>(ctx, "Object")?.get("freeze")?;
   let none: Value<'js> = freeze.call((Array::new(ctx.clone())?,))?;
   module.set("rootCertificates", none)?;
   crate::utils::userdata::keep(

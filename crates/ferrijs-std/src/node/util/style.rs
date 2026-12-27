@@ -145,7 +145,7 @@ pub(super) fn install<'js>(ctx: &Ctx<'js>, inspect: &Function<'js>) -> Result<()
 
 /// Whether what is written to `stream` is to have colours.
 pub(super) fn should_colorize<'js>(ctx: &Ctx<'js>, stream: &Value<'js>) -> Result<bool> {
-  let process: Value<'js> = ctx.globals().get("process")?;
+  let process: Value<'js> = crate::utils::primordials::original(ctx, "process")?;
   let env = match process.as_object() {
     Some(process) => process.get::<_, Option<Object<'js>>>("env")?,
     None => None,
@@ -261,7 +261,7 @@ pub(super) fn style_text<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
       None => call.undefined()?,
     };
     if stream.is_undefined() || stream.is_null() {
-      let process: Value<'js> = ctx.globals().get("process")?;
+      let process: Value<'js> = crate::utils::primordials::original(ctx, "process")?;
       if let Some(process) = process.as_object() {
         stream = process.get("stdout")?;
       }
