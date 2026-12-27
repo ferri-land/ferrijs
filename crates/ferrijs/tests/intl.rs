@@ -40,15 +40,17 @@ async fn intl_answers_under_the_host_defaults() {
 #[tokio::test]
 async fn intl_installs_on_first_read() {
   let rt = Runtime::builder().build().await.expect("runtime");
+  let is_pending = || rt.with_sync(|ctx| ferrijs::lazy::is_pending(ctx, "Intl"));
+  assert!(is_pending().await.expect("asks"));
   let seen = eval(
     &rt,
-    "const before = Object.getOwnPropertyDescriptor(globalThis, 'Intl');
-     const tag = Object.prototype.toString.call(Intl);
+    "const tag = Object.prototype.toString.call(Intl);
      const after = Object.getOwnPropertyDescriptor(globalThis, 'Intl');
-     return JSON.stringify([typeof before.get, tag, typeof after.value]);",
+     return JSON.stringify([tag, typeof after.value]);",
   )
   .await;
-  assert_eq!(seen, serde_json::json!(r#"["function","[object Intl]","object"]"#));
+  assert_eq!(seen, serde_json::json!(r#"["[object Intl]","object"]"#));
+  assert!(!is_pending().await.expect("asks"));
 }
 
 #[tokio::test]

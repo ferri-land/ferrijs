@@ -101,9 +101,12 @@ fn classes<'a>(ctx: &Ctx<'_>, names: impl Iterator<Item = &'a str>) -> Result<()
   let (raw, globals) = (ctx.as_raw().as_ptr(), ctx.globals());
   let mut found = Vec::new();
   for name in names {
+    // Reading one that is put off would install what nobody has asked for yet.
+    if crate::lazy::is_pending(ctx, name) {
+      continue;
+    }
     let name = rquickjs::Atom::from_str(ctx.clone(), name)?.to_value()?;
-    // SAFETY: as in `harden`. An accessor is left alone, since reading it installs what
-    // nobody has asked for yet.
+    // SAFETY: as in `harden`. An accessor is left alone.
     unsafe {
       let atom = qjs::JS_ValueToAtom(raw, name.as_raw());
       let mut own = MaybeUninit::<qjs::JSPropertyDescriptor>::uninit();

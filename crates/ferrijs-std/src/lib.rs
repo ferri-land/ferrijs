@@ -118,7 +118,7 @@ pub struct LazyGroup {
   pub install: fn(&Ctx<'_>) -> Result<()>,
 }
 
-/// The groups [`init_lazy`] leaves behind accessors, with the globals
+/// The groups [`init_lazy`] puts off, with the globals
 /// each one defines. Every name a group's install puts on `globalThis`
 /// is listed, or a script could read it before the install that makes
 /// it; a test pins each list against what the install actually defines.
@@ -197,7 +197,7 @@ pub const LAZY_GROUPS: &[LazyGroup] = &[
   },
 ];
 
-/// [`init`], with the heavier globals behind [`lazy`] accessors:
+/// [`init`], with the heavier globals put off by [`lazy`]:
 /// `DOMException`, the streams, `Buffer` / `Blob` / `File`, `crypto`, the text codecs, `URL`,
 /// `performance`, `FormData` and the compression streams install on
 /// first read. `Error.isError`, the events, abort, `atob` / `btoa`,
@@ -209,7 +209,7 @@ pub const LAZY_GROUPS: &[LazyGroup] = &[
 ///
 /// # Errors
 ///
-/// Propagates the installs and the accessor definitions.
+/// Propagates the installs and the property definitions.
 pub fn init_lazy(ctx: &Ctx<'_>) -> Result<()> {
   exceptions::init_base(ctx)?;
   call_site::install(ctx)?;

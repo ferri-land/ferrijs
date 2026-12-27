@@ -75,50 +75,84 @@ async fn a_lazy_realm_once_read_matches_an_eager_one() {
   assert_eq!(lazy, eager);
 }
 
+/// Those of `names` whose group has not installed. To ask installs nothing.
+async fn pending(rt: &Runtime, names: Vec<&'static str>) -> Vec<&'static str> {
+  rt.with_sync(move |ctx| {
+    names
+      .into_iter()
+      .filter(|name| ferrijs::lazy::is_pending(ctx, name))
+      .collect()
+  })
+  .await
+  .expect("asks")
+}
+
 #[tokio::test]
 async fn each_group_defines_exactly_its_names() {
   let rt = realm(true).await;
+  assert_eq!(pending(&rt, lazy_names()).await, lazy_names());
   for group in ferrijs::std::LAZY_GROUPS {
     let names = group.names;
     let out = eval(
       &rt,
       r"
-        const [names, all] = args;
+        const [names] = args;
         const keys = () => new Set(Reflect.ownKeys(globalThis));
         const before = keys();
         void globalThis[names[0]];
         const added = [...keys()].filter((k) => !before.has(k)).map(String);
-        const accessor = (n) => !('value' in (Object.getOwnPropertyDescriptor(globalThis, n) ?? { value: 0 }));
-        return {
-          added,
-          stillLazy: names.filter(accessor),
-          missing: names.filter((n) => !(n in globalThis)),
-          othersInstalled: all.filter((n) => !names.includes(n) && !accessor(n)),
-        };
+        return { added, missing: names.filter((n) => !(n in globalThis)) };
       ",
-      &[serde_json::json!(names), serde_json::json!(lazy_names())],
+      &[serde_json::json!(names)],
     )
     .await;
-    let installed_before = out["othersInstalled"].as_array().unwrap().len();
     assert_eq!(
       out["added"],
       serde_json::json!([]),
       "{names:?} defined globals it does not list"
     );
-    assert_eq!(out["stillLazy"], serde_json::json!([]), "{names:?}");
     assert_eq!(
       out["missing"],
       serde_json::json!([]),
       "{names:?} lists globals it does not define"
     );
     // Groups touched earlier in this loop are installed; nothing else is.
-    let earlier: usize = ferrijs::std::LAZY_GROUPS
+    let earlier: Vec<&str> = ferrijs::std::LAZY_GROUPS
       .iter()
       .take_while(|g| g.names != names)
-      .map(|g| g.names.len())
-      .sum();
-    assert_eq!(installed_before, earlier, "{names:?} installed another group");
+      .chain([group])
+      .flat_map(|g| g.names.iter().copied())
+      .collect();
+    let left: Vec<&str> = lazy_names()
+      .into_iter()
+      .filter(|name| !earlier.contains(name))
+      .collect();
+    assert_eq!(
+      pending(&rt, lazy_names()).await,
+      left,
+      "{names:?} installed another group"
+    );
   }
+}
+
+/// A script cannot tell that a global was put off, and to write over one installs nothing.
+#[tokio::test]
+async fn a_name_that_is_put_off_is_a_data_property() {
+  let rt = realm(true).await;
+  let out = eval(
+    &rt,
+    r"
+      const seen = Object.keys(globalThis).includes('fetch') || Object.keys(globalThis).includes('structuredClone');
+      URL = 1;
+      Object.defineProperty(globalThis, 'Blob', { value: 2 });
+      const { value, writable, enumerable, configurable } = Object.getOwnPropertyDescriptor(globalThis, 'TextEncoder');
+      return [seen, URL, Blob, typeof value, writable, enumerable, configurable];
+    ",
+    &[],
+  )
+  .await;
+  assert_eq!(out, serde_json::json!([true, 1, 2, "function", true, false, true]));
+  assert_eq!(pending(&rt, vec!["File", "URL", "TextEncoder"]).await, ["File"]);
 }
 
 #[tokio::test]

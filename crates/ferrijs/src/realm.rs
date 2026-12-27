@@ -52,9 +52,8 @@ pub struct RealmOptions {
   /// realm that runs one short script pays only for what it touches.
   ///
   /// Off, everything installs at build, before any script runs. The
-  /// difference a script can see: until first read, each such global is
-  /// an accessor rather than a data property, and an install that runs
-  /// late sees whatever the script did to the realm by then.
+  /// difference a script can see is that an install that runs late sees
+  /// whatever the script did to the realm by then.
   pub lazy_globals: bool,
 }
 
