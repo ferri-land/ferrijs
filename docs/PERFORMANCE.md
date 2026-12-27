@@ -354,27 +354,28 @@ Instructions are not time; what came of it in throughput is further down.
 
 | Workload | Before | After | Change |
 | --- | ---: | ---: | ---: |
-| Empty run | 5,964 | 6,023 | +1.0% |
-| Empty VM job | 3,842 | 3,854 | +0.3% |
-| Cached script, one number | 8,889 | 8,840 | −0.6% |
-| Build the default realm | 1,719,033 | 1,283,600 | −25.3% |
-| `JSON.parse`, 1,000 rows | 7,236,311 | 3,134,158 | −56.7% |
-| `JSON.stringify`, 1,000 rows | 6,685,796 | 3,133,585 | −53.1% |
-| JSON from Rust to a script | 3,126,534 | 1,369,526 | −56.2% |
-| JSON from a script to Rust | 8,108,900 | 6,378,256 | −21.3% |
-| 1,000 short-lived objects | 3,500,843 | 1,677,262 | −52.1% |
-| 1,000 awaits | 5,332,221 | 1,576,580 | −70.4% |
-| 1,000 `then`s | 7,121,034 | 3,082,971 | −56.7% |
-| 1,000 awaits in an `AsyncLocalStorage` | 9,120,427 | 2,571,012 | −71.8% |
-| 20,000 calls | 9,755,319 | 8,310,473 | −14.8% |
-| 2,000 closures | 4,992,663 | 3,049,905 | −38.9% |
-| 50 `Response.json` round trips | 1,140,850 | 644,823 | −43.5% |
-| 100 reads of a `ReadableStream` | 1,099,693 | 652,676 | −40.6% |
-| 100 writes to a `WritableStream` | 875,757 | 476,785 | −45.6% |
-| `structuredClone` of a `Map` of 100, ten times | 2,776,806 | 666,123 | −76.0% |
-| `isDeepStrictEqual` of two such `Map`s, 20 times | 11,174,831 | 1,163,756 | −89.6% |
-| 200 `EventEmitter`s, two events each | 4,400,828 | 3,471,843 | −21.1% |
-| 500 small `Buffer`s | 3,033,289 | 2,496,956 | −17.7% |
+| Empty run | 5,909 | 5,966 | +1.0% |
+| Empty VM job | 3,823 | 3,840 | +0.4% |
+| Cached script, one number | 8,765 | 8,968 | +2.3% |
+| Build the default realm | 1,708,626 | 1,269,903 | −25.7% |
+| `JSON.parse`, 1,000 rows | 7,245,413 | 3,088,008 | −57.4% |
+| `JSON.stringify`, 1,000 rows | 6,755,609 | 1,906,895 | −71.8% |
+| JSON from Rust to a script | 3,129,659 | 1,294,247 | −58.6% |
+| JSON from a script to Rust | 8,098,359 | 6,194,407 | −23.5% |
+| 1,000 short-lived objects | 3,482,005 | 1,153,756 | −66.9% |
+| 1,000 instances of a class | 3,168,081 | 1,854,776 | −41.5% |
+| 1,000 awaits | 5,345,768 | 1,507,091 | −71.8% |
+| 1,000 `then`s | 7,130,430 | 2,890,915 | −59.5% |
+| 1,000 awaits in an `AsyncLocalStorage` | 9,115,942 | 2,320,987 | −74.5% |
+| 20,000 calls | 9,754,677 | 7,971,991 | −18.3% |
+| 2,000 closures | 4,992,605 | 2,868,012 | −42.6% |
+| 50 `Response.json` round trips | 1,124,864 | 585,326 | −48.0% |
+| 100 reads of a `ReadableStream` | 1,098,199 | 621,773 | −43.4% |
+| 100 writes to a `WritableStream` | 877,606 | 456,598 | −48.0% |
+| `structuredClone` of a `Map` of 100, ten times | 2,777,298 | 642,305 | −76.9% |
+| `isDeepStrictEqual` of two such `Map`s, 20 times | 11,118,810 | 949,582 | −91.5% |
+| 200 `EventEmitter`s, two events each | 4,398,874 | 3,126,449 | −28.9% |
+| 500 small `Buffer`s | 3,030,422 | 2,329,793 | −23.1% |
 
 Instructions per call of single built-ins, on the bare engines (stock quickjs-ng 0.19.0
 and the patched one):
@@ -393,6 +394,26 @@ objects are built along shapes that are known, an `await` and a promise that Rus
 settles have no function objects, `JSON.parse` and `JSON.stringify` are the engine's
 with their text written in one pass, a global that is put off costs its name alone, and
 a `Map` or a `Set` is read from its records.
+
+What a script pays to reach the host, per 1,000 calls and with the loop around them:
+
+| Workload | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| `new` of a class of the host's | 3,025,421 | 1,678,970 | −44.5% |
+| A method, one number | 1,108,522 | 539,397 | −51.3% |
+| A getter that answers text | 1,602,405 | 1,094,143 | −31.7% |
+| A method that takes text | 1,818,106 | 1,072,503 | −41.0% |
+| An `async` method, awaited | 7,731,521 | 3,333,073 | −56.9% |
+| A method that asks for its `CallSite` | 9,761,777 | 1,121,382 | −88.5% |
+
+A run that calls a handler of a script's with a request object of the host's, reads two
+of its fields and answers text takes 14,215 instructions, and took 31,461.
+
+Against Node 27 (`27.0.0-alpha.0.5.0`) with `--jitless`, which is V8's interpreter: of 111
+calls of the web and Node APIs 21 are slower here, and all of them together take 0.46 of
+the time (geometric mean). Of 107 operations of the language 81 are slower, and together
+they take 1.3 times as long. Node's compiler, which `--jitless` leaves out, makes hot loops
+faster than either.
 
 Many realms at once, in scripts per second, best of three on the 18 cores of the same
 Mac. Each script builds 50 rows, takes them through JSON, filters them and awaits 25
