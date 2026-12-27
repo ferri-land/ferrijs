@@ -83,8 +83,8 @@ fn read_view<'js>(ctx: &Ctx<'js>, from: &mut Unread, buffer: &Value<'js>) -> Res
     return Err(Error::Unknown);
   };
   let buffer: Object<'js> = buffer.get()?;
-  let start: usize = buffer.get::<_, usize>("byteOffset")? + at;
-  let memory: Value<'js> = buffer.get("buffer")?;
+  let memory = Ref::of(buffer.as_value()).memory().ok_or(Error::Unknown)?;
+  let (start, memory) = (memory.offset + at, memory.buffer.into_value(ctx));
   let Some(own) = own else {
     return crate::buffer::over_part(ctx, &memory, start, length);
   };
@@ -541,8 +541,9 @@ const READS: &[(&str, i32, Native)] = &[
   ("readRawBytes", 1, |call| {
     let (at, length) = skip(&call)?;
     let buffer: Object<'_> = call.this().get::<Object<'_>>()?.get("buffer")?;
-    let start = buffer.get::<_, usize>("byteOffset")? + at;
-    crate::buffer::over_part(call.ctx(), &buffer.get("buffer")?, start, length)
+    let memory = Ref::of(buffer.as_value()).memory().ok_or(Error::Unknown)?;
+    let whole = memory.buffer.into_value(call.ctx());
+    crate::buffer::over_part(call.ctx(), &whole, memory.offset + at, length)
   }),
 ];
 

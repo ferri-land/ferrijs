@@ -193,6 +193,15 @@ pub struct Engine<'c> {
   life: PhantomData<&'c ()>,
 }
 
+/// The memory of a buffer, or the part of it that a view is of.
+pub struct Memory<'c> {
+  pub buffer: Own<'c>,
+  /// Where the part begins. `None` once the memory is gone, or smaller than that.
+  pub start: Option<std::ptr::NonNull<u8>>,
+  pub offset: usize,
+  pub length: usize,
+}
+
 /// What was in a `Map` or a `Set` when it was asked for.
 pub struct Entries<'c> {
   engine: Engine<'c>,
@@ -763,6 +772,35 @@ impl<'a, 'c> Ref<'a, 'c> {
     let mut number = 0.0;
     done(unsafe { qjs::JS_ToFloat64(self.engine.ctx, &raw mut number, self.value) }).ok()?;
     Some(number)
+  }
+
+  /// Where the memory of a buffer or a view of one is, by the engine and not by properties
+  /// that a script may define as it likes. `None` for anything else.
+  #[must_use]
+  pub fn memory(self) -> Option<Memory<'c>> {
+    // SAFETY: a live value, only looked at, and room for the answer.
+    let view = unsafe {
+      let mut view = std::mem::zeroed();
+      qjs::JS_GetBufferView(self.value, &raw mut view).then_some(view)?
+    };
+    // SAFETY: a value that the view keeps alive.
+    let buffer = unsafe { Ref::from_raw(self.engine, view.buffer) }.to_own();
+    Some(Memory {
+      buffer,
+      start: std::ptr::NonNull::new(view.data),
+      offset: view.byte_offset as usize,
+      length: view.byte_length as usize,
+    })
+  }
+
+  /// How many bytes an element of a typed array has, and 1 for anything else.
+  #[must_use]
+  pub fn element_width(self) -> usize {
+    /// By the engine's number for the kind of the array.
+    const WIDTHS: [usize; 12] = [1, 1, 1, 2, 2, 4, 4, 8, 8, 2, 4, 8];
+    // SAFETY: a live value, only looked at.
+    let kind = unsafe { qjs::JS_GetTypedArrayType(self.value) };
+    usize::try_from(kind).map_or(1, |kind| WIDTHS[kind])
   }
 
   /// The bytes of a `Uint8Array`, a `Buffer` among them. They are good until

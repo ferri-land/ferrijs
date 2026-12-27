@@ -312,45 +312,13 @@ pub(super) fn text_bytes(value: &Value<'_>, encoding: Option<&Encoding>) -> Resu
   bytes_of(value, coding)
 }
 
-/// The memory behind a view of any class. It is good until anything runs that
-/// could change it.
-#[allow(unsafe_code)]
+/// Where the memory of a view is, and how much of it there is. It is none of what is only a
+/// buffer.
 pub(super) fn view_memory(value: &Value<'_>) -> Option<(*mut u8, usize)> {
-  use rquickjs::qjs;
-  let ctx = value.ctx().as_raw().as_ptr();
-  let object = value.as_object()?;
-  // SAFETY: a live view of this context, and room for what the engine answers. A
-  // buffer without memory answers with none, and an error that is dropped.
-  unsafe {
-    let (buffer, offset, length) = if qjs::JS_GetTypedArrayType(value.as_raw()) >= 0 {
-      let (mut offset, mut length, mut element) = (0, 0, 0);
-      let buffer = qjs::JS_GetTypedArrayBuffer(ctx, value.as_raw(), &raw mut offset, &raw mut length, &raw mut element);
-      if qjs::JS_IsException(buffer) {
-        value.ctx().catch();
-        return Some((std::ptr::NonNull::dangling().as_ptr(), 0));
-      }
-      (Value::from_raw(value.ctx().clone(), buffer), offset, length)
-    } else {
-      let class: Object<'_> = crate::utils::primordials::language(value.ctx(), "DataView").ok()?;
-      if !object.is_instance_of(&class) {
-        return None;
-      }
-      let number = |name: &str| object.get::<_, f64>(name).ok();
-      #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Lengths of the engine's.
-      let (offset, length) = (number("byteOffset")? as _, number("byteLength")? as _);
-      (object.get::<_, Value<'_>>("buffer").ok()?, offset, length)
-    };
-    let mut size = 0;
-    let start = qjs::JS_GetArrayBuffer(ctx, &raw mut size, buffer.as_raw());
-    if start.is_null() {
-      value.ctx().catch();
-      return Some((std::ptr::NonNull::dangling().as_ptr(), 0));
-    }
-    Some((
-      start.add(usize::try_from(offset).unwrap_or(0)),
-      usize::try_from(length).unwrap_or(0),
-    ))
-  }
+  crate::node::util::types::class_of(value.as_raw()).view()?;
+  let memory = Ref::of(value).memory()?;
+  let start = memory.start.unwrap_or(std::ptr::NonNull::dangling());
+  Some((start.as_ptr(), memory.length))
 }
 
 pub(super) fn view_bytes<'a>(value: &'a Value<'_>) -> Option<&'a [u8]> {

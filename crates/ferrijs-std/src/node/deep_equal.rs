@@ -4,11 +4,11 @@
 //! `assert.deepEqual` / `assert.deepStrictEqual`.
 
 use rquickjs::atom::PredefinedAtom;
-use rquickjs::{Class, Ctx, Result, Value, qjs};
+use rquickjs::{Class, Ctx, Result, Value};
 
 use super::util::types::{Class as Kind, class_of};
 use crate::url::url_class::URL;
-use crate::utils::raw::{Engine, Id, Keys, Ref, Stack};
+use crate::utils::raw::{Engine, Id, Keys, Memory, Ref, Stack};
 
 /// How two values are to be equal.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -109,40 +109,17 @@ const fn is_buffer(kind: Kind) -> bool {
 
 /// The memory of a buffer or a view, until anything runs.
 #[allow(unsafe_code)]
-fn memory<'a>(engine: Engine<'_>, value: Ref<'a, '_>, kind: Kind) -> &'a [u8] {
-  let raw = engine.raw();
-  // SAFETY: a live value of the class that was found, whose memory is read
-  // before anything could take it away.
-  unsafe {
-    if is_buffer(kind) {
-      let mut length = 0;
-      let start = qjs::JS_GetArrayBuffer(raw, &raw mut length, value.raw());
-      if start.is_null() {
-        qjs::JS_FreeValue(raw, qjs::JS_GetException(raw));
-        return &[];
-      }
-      #[allow(clippy::cast_possible_truncation)] // It is in memory.
-      return std::slice::from_raw_parts(start, length as usize);
-    }
-    let (mut offset, mut length, mut total) = (0, 0, 0);
-    let buffer = if kind == Kind::DataView {
-      return &[];
-    } else {
-      qjs::JS_GetTypedArrayBuffer(raw, value.raw(), &raw mut offset, &raw mut length, std::ptr::null_mut())
-    };
-    if qjs::JS_IsException(buffer) {
-      qjs::JS_FreeValue(raw, qjs::JS_GetException(raw));
-      return &[];
-    }
-    let start = qjs::JS_GetArrayBuffer(raw, &raw mut total, buffer);
-    // The view has a reference to it as well.
-    qjs::JS_FreeValue(raw, buffer);
-    if start.is_null() {
-      qjs::JS_FreeValue(raw, qjs::JS_GetException(raw));
-      return &[];
-    }
-    #[allow(clippy::cast_possible_truncation)] // As above.
-    std::slice::from_raw_parts(start.add(offset as usize), length as usize)
+fn memory<'a>(value: Ref<'a, '_>) -> &'a [u8] {
+  match value.memory() {
+    Some(Memory {
+      start: Some(start),
+      length,
+      ..
+    }) if length > 0 => {
+      // SAFETY: that much memory of a live value, read before anything could take it away.
+      unsafe { std::slice::from_raw_parts(start.as_ptr(), length) }
+    },
+    _ => &[],
   }
 }
 
@@ -291,8 +268,7 @@ impl<'c> Comparison<'c, '_> {
         Ok(true)
       },
       kind if is_buffer(kind) || is_typed(kind) => {
-        let other = class_of(b.raw());
-        let (one, two) = (memory(self.engine, a, kind), memory(self.engine, b, other));
+        let (one, two) = (memory(a), memory(b));
         if self.is_partial() && one.len() != two.len() {
           return Ok(has_in_order(one, two));
         }

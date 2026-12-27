@@ -4,9 +4,10 @@
 
 use std::ptr::NonNull;
 
-use rquickjs::{ArrayBuffer, Ctx, Error, FromJs, IntoJs, Object, Result, TypedArray, Value};
+use rquickjs::{Ctx, Error, FromJs, IntoJs, Result, Value};
 
 use crate::buffer::Buffer;
+use crate::utils::raw::Ref;
 
 pub struct ArrayBufferView<'js> {
   value: Value<'js>,
@@ -33,92 +34,12 @@ impl<'js> IntoJs<'js> for ArrayBufferView<'js> {
 impl<'js> FromJs<'js> for ArrayBufferView<'js> {
   fn from_js(_ctx: &Ctx<'js>, value: Value<'js>) -> Result<Self> {
     let ty_name = value.type_name();
-    let obj = Object::from_value(value.clone()).map_err(|_| Error::new_from_js(ty_name, "ArrayBufferView"))?;
-
-    if let Some(array_buffer) = ArrayBuffer::from_object(obj.clone()) {
-      let buffer = array_buffer
-        .as_raw()
-        .map(|raw| RawArrayBuffer::new(raw.len(), raw.cast::<u8>()));
+    let memory = Ref::of(&value)
+      .memory()
+      .map(|memory| memory.start.map(|start| RawArrayBuffer::new(memory.length, start)));
+    if let Some(buffer) = memory {
       return Ok(ArrayBufferView { value, buffer });
     }
-
-    if let Ok(typed_array) = TypedArray::<i8>::from_object(obj.clone()) {
-      let buffer = typed_array
-        .as_raw()
-        .map(|raw| RawArrayBuffer::new(raw.len(), raw.cast::<u8>()));
-      return Ok(ArrayBufferView { value, buffer });
-    }
-
-    if let Ok(typed_array) = TypedArray::<u8>::from_object(obj.clone()) {
-      let buffer = typed_array
-        .as_raw()
-        .map(|raw| RawArrayBuffer::new(raw.len(), raw.cast::<u8>()));
-      return Ok(ArrayBufferView { value, buffer });
-    }
-
-    if let Ok(typed_array) = TypedArray::<i16>::from_object(obj.clone()) {
-      let buffer = typed_array
-        .as_raw()
-        .map(|raw| RawArrayBuffer::new(raw.len(), raw.cast::<u8>()));
-      return Ok(ArrayBufferView { value, buffer });
-    }
-
-    if let Ok(typed_array) = TypedArray::<u16>::from_object(obj.clone()) {
-      let buffer = typed_array
-        .as_raw()
-        .map(|raw| RawArrayBuffer::new(raw.len(), raw.cast::<u8>()));
-      return Ok(ArrayBufferView { value, buffer });
-    }
-
-    if let Ok(typed_array) = TypedArray::<i32>::from_object(obj.clone()) {
-      let buffer = typed_array
-        .as_raw()
-        .map(|raw| RawArrayBuffer::new(raw.len(), raw.cast::<u8>()));
-      return Ok(ArrayBufferView { value, buffer });
-    }
-
-    if let Ok(typed_array) = TypedArray::<u32>::from_object(obj.clone()) {
-      let buffer = typed_array
-        .as_raw()
-        .map(|raw| RawArrayBuffer::new(raw.len(), raw.cast::<u8>()));
-      return Ok(ArrayBufferView { value, buffer });
-    }
-
-    if let Ok(typed_array) = TypedArray::<f32>::from_object(obj.clone()) {
-      let buffer = typed_array
-        .as_raw()
-        .map(|raw| RawArrayBuffer::new(raw.len(), raw.cast::<u8>()));
-      return Ok(ArrayBufferView { value, buffer });
-    }
-
-    if let Ok(typed_array) = TypedArray::<f64>::from_object(obj.clone()) {
-      let buffer = typed_array
-        .as_raw()
-        .map(|raw| RawArrayBuffer::new(raw.len(), raw.cast::<u8>()));
-      return Ok(ArrayBufferView { value, buffer });
-    }
-
-    if let Ok(typed_array) = TypedArray::<i64>::from_object(obj.clone()) {
-      let buffer = typed_array
-        .as_raw()
-        .map(|raw| RawArrayBuffer::new(raw.len(), raw.cast::<u8>()));
-      return Ok(ArrayBufferView { value, buffer });
-    }
-
-    if let Ok(typed_array) = TypedArray::<u64>::from_object(obj.clone()) {
-      let buffer = typed_array
-        .as_raw()
-        .map(|raw| RawArrayBuffer::new(raw.len(), raw.cast::<u8>()));
-      return Ok(ArrayBufferView { value, buffer });
-    }
-
-    if let Ok(array_buffer) = obj.get::<_, ArrayBuffer<'_>>("buffer") {
-      let buffer = array_buffer
-        .as_raw()
-        .map(|raw| RawArrayBuffer::new(raw.len(), raw.cast::<u8>()));
-      return Ok(ArrayBufferView { value, buffer });
-    }
-
     Err(Error::new_from_js(ty_name, "ArrayBufferView"))
   }
 }

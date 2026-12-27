@@ -919,20 +919,17 @@ impl<'c, 'js> Writer<'c, 'js, '_> {
 
   fn view(&mut self, value: Ref<'_, 'c>, kind: Kind) -> Result<()> {
     let object: Object<'js> = value.to_value(self.ctx).get()?;
-    let buffer: Object<'js> = object.get("buffer")?;
+    let memory = value.memory().ok_or(Error::Unknown)?;
+    let buffer: Object<'js> = memory.buffer.by_ref().to_value(self.ctx).get()?;
     let grows = buffer.get::<_, Option<bool>>("resizable")?.unwrap_or(false);
     let Some((letter, ..)) = VIEWS.iter().find(|(.., known)| *known == kind) else {
       return self.refused(value);
     };
-    let place = (
-      object.get::<_, usize>("byteOffset"),
-      object.get::<_, usize>("byteLength"),
-    );
-    let (Ok(offset), Ok(length)) = place else {
-      // A `DataView` that a smaller buffer left behind.
-      self.ctx.catch();
+    let (offset, length) = (memory.offset, memory.length);
+    if memory.start.is_none() && kind == Kind::DataView {
+      // One that a smaller buffer left behind.
       return self.refused(value);
-    };
+    }
     let mut flags = if grows { GROWS } else { 0 };
     // SAFETY: a live view, of which a mark is read.
     #[allow(unsafe_code)]

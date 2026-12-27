@@ -805,49 +805,21 @@ pub unsafe extern "C" fn napi_get_dataview_info(
   if !unsafe { qjs::JS_IsDataView(val) } {
     return env.set_last_error(Status::napi_invalid_arg);
   }
-  let ab = unsafe { qjs::JS_GetPropertyStr(env.ctx, val, c"buffer".as_ptr()) };
-  if js_is_exception(ab) {
-    return env.set_last_error(Status::napi_pending_exception);
+  let mut view: qjs::JSBufferView = unsafe { std::mem::zeroed() };
+  if !unsafe { qjs::JS_GetBufferView(val, &raw mut view) } {
+    return env.set_last_error(Status::napi_invalid_arg);
   }
-  let off_val = unsafe { qjs::JS_GetPropertyStr(env.ctx, val, c"byteOffset".as_ptr()) };
-  let len_val = unsafe { qjs::JS_GetPropertyStr(env.ctx, val, c"byteLength".as_ptr()) };
-  let mut off_i64: i64 = 0;
-  let mut len_i64: i64 = 0;
-  let r1 = unsafe { qjs::JS_ToInt64(env.ctx, &raw mut off_i64, off_val) };
-  let r2 = unsafe { qjs::JS_ToInt64(env.ctx, &raw mut len_i64, len_val) };
-  unsafe {
-    qjs::JS_FreeValue(env.ctx, off_val);
-    qjs::JS_FreeValue(env.ctx, len_val);
-  }
-  if r1 < 0 || r2 < 0 {
-    unsafe { qjs::JS_FreeValue(env.ctx, ab) };
-    return env.set_last_error(Status::napi_pending_exception);
-  }
-  let off = usize::try_from(off_i64).unwrap_or(0);
-  let len = usize::try_from(len_i64).unwrap_or(0);
   if !byte_length.is_null() {
-    unsafe { *byte_length = len };
+    unsafe { *byte_length = view.byte_length as usize };
   }
   if !byte_offset.is_null() {
-    unsafe { *byte_offset = off };
+    unsafe { *byte_offset = view.byte_offset as usize };
   }
   if !data.is_null() {
-    let mut ab_size: qjs::size_t = 0;
-    let ab_ptr = unsafe { qjs::JS_GetArrayBuffer(env.ctx, &raw mut ab_size, ab) };
-    if ab_ptr.is_null() && unsafe { qjs::JS_HasException(env.ctx) } {
-      let exc = unsafe { qjs::JS_GetException(env.ctx) };
-      unsafe { qjs::JS_FreeValue(env.ctx, exc) };
-      unsafe { *data = ptr::null_mut() };
-    } else if ab_ptr.is_null() {
-      unsafe { *data = ptr::null_mut() };
-    } else {
-      unsafe { *data = ab_ptr.add(off).cast() };
-    }
+    unsafe { *data = view.data.cast() };
   }
-  if arraybuffer.is_null() {
-    unsafe { qjs::JS_FreeValue(env.ctx, ab) };
-  } else {
-    unsafe { *arraybuffer = env.push_value(ab) };
+  if !arraybuffer.is_null() {
+    unsafe { *arraybuffer = env.push_value(qjs::JS_DupValue(env.ctx, view.buffer)) };
   }
   Status::napi_ok
 }

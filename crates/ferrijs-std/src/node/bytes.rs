@@ -7,9 +7,10 @@
 //! than repeating the walk.
 
 use base64::Engine as _;
-use rquickjs::{ArrayBuffer, Ctx, Value};
+use rquickjs::{Ctx, Value};
 
 use super::throw_named;
+use crate::utils::raw::Ref;
 
 /// A `BufferSource`: an `ArrayBuffer`, or a view over one.
 ///
@@ -18,24 +19,13 @@ use super::throw_named;
 /// A `TypeError` when the value is neither, or when the buffer is
 /// detached or the view is out of bounds.
 pub fn buffer_source_bytes(ctx: &Ctx<'_>, value: &Value<'_>) -> rquickjs::Result<Vec<u8>> {
-  if let Some(ab) = ArrayBuffer::from_value(value.clone()) {
-    // SAFETY: copied out immediately.
-    return unsafe { ab.as_bytes() }
-      .map(<[u8]>::to_vec)
-      .ok_or_else(|| throw_named(ctx, "TypeError", "detached ArrayBuffer"));
-  }
-  if let Some(obj) = value.as_object() {
-    let buffer: rquickjs::Result<ArrayBuffer<'_>> = obj.get("buffer");
-    if let Ok(ab) = buffer {
-      let offset: usize = obj.get("byteOffset")?;
-      let len: usize = obj.get("byteLength")?;
-      // SAFETY: the property reads happen above; the copy follows.
-      let bytes = unsafe { ab.as_bytes() }.ok_or_else(|| throw_named(ctx, "TypeError", "detached ArrayBuffer"))?;
-      return bytes
-        .get(offset..offset.saturating_add(len))
-        .map(<[u8]>::to_vec)
-        .ok_or_else(|| throw_named(ctx, "TypeError", "view out of bounds"));
-    }
+  if let Some(memory) = Ref::of(value).memory() {
+    let Some(start) = memory.start else {
+      return Err(throw_named(ctx, "TypeError", "detached ArrayBuffer"));
+    };
+    // SAFETY: that much memory of a live value, copied out at once.
+    #[allow(unsafe_code)]
+    return Ok(unsafe { std::slice::from_raw_parts(start.as_ptr(), memory.length) }.to_vec());
   }
   Err(throw_named(
     ctx,
@@ -51,9 +41,8 @@ fn decode(ctx: &Ctx<'_>, s: &str, encoding: &str) -> rquickjs::Result<Vec<u8>> {
     "base64" => base64::engine::general_purpose::STANDARD
       .decode(s)
       .map_err(|e| throw_named(ctx, "TypeError", format!("invalid base64: {e}"))),
-    "hex" => (0..s.len() / 2)
-      .map(|i| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16))
-      .collect::<Result<Vec<u8>, _>>()
+    // By bytes: two of them may be no characters.
+    "hex" => hex_simd::decode_to_vec(&s.as_bytes()[..s.len() & !1])
       .map_err(|e| throw_named(ctx, "TypeError", format!("invalid hex: {e}"))),
     other => Err(throw_named(
       ctx,

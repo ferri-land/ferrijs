@@ -270,6 +270,9 @@ fn parse<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
 /// marks like `=>` in `a==>b`.
 fn find(text: &str, mark: &str) -> Option<usize> {
   let mark = mark.as_bytes();
+  if mark.is_empty() {
+    return None;
+  }
   let mut matched = 0;
   for (at, byte) in text.bytes().enumerate() {
     if byte == mark[matched] {

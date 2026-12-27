@@ -226,3 +226,72 @@ async fn a_value_nested_past_the_stack_is_refused() {
     .await;
   drop(run);
 }
+
+/// The properties of a view say what a script wants them to. Where its memory is, and how
+/// much of it there is, the engine alone knows: anything else was a write out of bounds.
+#[tokio::test]
+async fn a_view_that_lies_about_its_size_is_as_large_as_it_is() {
+  let dir = tempfile::tempdir().expect("a directory");
+  let file = dir.path().join("eight");
+  std::fs::write(&file, [7; 64]).expect("a file");
+  let source = format!(
+    r"
+    const fs = require('node:fs'), crypto = require('node:crypto'), {{ isDeepStrictEqual }} = require('node:util');
+    const lie = (view, size = 1 << 16, offset = 1 << 30) => {{
+      for (const [name, value] of [['length', size], ['byteLength', size], ['byteOffset', offset], ['buffer', new ArrayBuffer(1)]]) {{
+        Object.defineProperty(view, name, {{ value }});
+      }}
+      return view;
+    }};
+    const memory = () => new ArrayBuffer(24);
+    const say = (body) => {{ try {{ return body() }} catch (error) {{ return error.name }} }};
+    const views = () => [new Uint8Array(memory(), 8, 8), new DataView(memory(), 8, 8), Buffer.from(memory(), 8, 8)];
+    const touched = (view, body) => {{
+      const all = new Uint8Array(view.buffer); lie(view); say(() => body(view));
+      return all.subarray(0, 8).every((one) => one === 0) && all.subarray(16).every((one) => one === 0);
+    }};
+    const fd = fs.openSync({file:?}, 'r');
+    const shared = lie(new Int32Array(new SharedArrayBuffer(8)), 1 << 20, 1 << 30);
+    const out = [];
+    for (const body of [(v) => globalThis.crypto.getRandomValues(v), (v) => crypto.randomFillSync(v), (v) => fs.readSync(fd, v, 0, 64, 0),
+      (v) => fs.readvSync(fd, [v], 0), (v) => new TextEncoder().encodeInto('x'.repeat(64), v)]) {{
+      out.push(views().map((view) => touched(view, body)));
+    }}
+    fs.closeSync(fd);
+    return [out.flat().every((one) => one),
+      crypto.createHash('sha256').update(lie(new DataView(memory(), 8, 8))).digest('hex') === crypto.createHash('sha256').update(Buffer.alloc(8)).digest('hex'),
+      new TextDecoder().decode(lie(new DataView(memory(), 8, 8))).length, new Blob([lie(new DataView(memory(), 8, 8))]).size,
+      say(() => Atomics.notify(shared, 1 << 19)), say(() => Atomics.waitAsync(shared, 1 << 19, 0).async),
+      structuredClone(lie(new DataView(memory(), 8, 8))).byteLength, isDeepStrictEqual(lie(new Uint8Array(8)), new Uint8Array(8))];
+    "
+  );
+  let rt = Runtime::builder()
+    .permissions(ferrijs::Permissions::all())
+    .build()
+    .await
+    .expect("runtime");
+  let run = rt.eval_script(&source, &[], RunOptions::default()).await;
+  let out: serde_json::Value = run.result.expect("runs");
+  assert_eq!(
+    out,
+    serde_json::json!([true, true, 8, 8, "RangeError", "RangeError", 8, true])
+  );
+}
+
+/// A length that panicked: of a buffer that was given away, and of a getter that was replaced.
+#[tokio::test]
+async fn a_length_is_no_reason_to_stop_the_realm() {
+  let rt = Runtime::builder().build().await.expect("runtime");
+  let source = r"
+    const { serialize } = require('node:v8'), querystring = require('node:querystring');
+    const buffer = new ArrayBuffer(16), views = [new Uint8Array(buffer, 4), new DataView(buffer), Buffer.from(buffer), buffer];
+    structuredClone(buffer, { transfer: [buffer] });
+    const bodies = [(v) => new Response(v), (v) => new Blob([v]), (v) => serialize(v), (v) => querystring.parse('a=1', v, v),
+      (v) => new TextDecoder().decode(v), (v) => Buffer.from(v), (v) => Buffer.concat([v])];
+    for (const view of views) for (const body of bodies) try { body(view) } catch {}
+    Object.defineProperty(Object.getPrototypeOf(Uint8Array.prototype), 'length', { get() { return this } });
+    for (const body of bodies) try { body(new Uint8Array(4)) } catch {}
+    return 'alive'";
+  let run = rt.eval_script(source, &[], RunOptions::default()).await;
+  assert_eq!(run.result.expect("runs"), serde_json::json!("alive"));
+}

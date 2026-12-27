@@ -124,35 +124,13 @@ pub(crate) fn any_bytes(value: &Value<'_>) -> Result<Option<(*mut u8, usize)>> {
   if !is_one {
     return Ok(None);
   }
-  let nothing = (std::ptr::null_mut(), 0);
-  if is_array_buffer(Ref::of(value)) || is_shared(value)? {
-    let mut length = 0;
-    // SAFETY: a live value; one whose memory was given away has none.
-    unsafe {
-      let raw = value.ctx().as_raw().as_ptr();
-      let start = qjs::JS_GetArrayBuffer(raw, &raw mut length, value.as_raw());
-      if start.is_null() {
-        qjs::JS_FreeValue(raw, qjs::JS_GetException(raw));
-        return Ok(Some(nothing));
-      }
-      return Ok(Some((start, length as usize)));
-    }
-  }
-  let bytes = crate::utils::bytes::ObjectBytes::from(value.ctx(), value)?;
-  // rquickjs asks whether it is this or that, and leaves the engine's answer pending.
-  value.ctx().catch();
-  let Some((memory, length, start)) = bytes.get_array_buffer()? else {
-    return Ok(Some(nothing));
-  };
-  let Some(whole) = memory.as_raw() else {
-    return Ok(Some((std::ptr::null_mut(), 0)));
-  };
-  let whole = (whole.as_ptr().cast::<u8>(), whole.len());
-  if start + length > whole.1 {
-    return Ok(Some((std::ptr::null_mut(), 0)));
-  }
-  // SAFETY: within the memory, as was just seen.
-  Ok(Some((unsafe { whole.0.add(start) }, length)))
+  let memory = Ref::of(value).memory();
+  Ok(memory.map(|memory| {
+    (
+      memory.start.map_or(std::ptr::null_mut(), std::ptr::NonNull::as_ptr),
+      memory.length,
+    )
+  }))
 }
 
 /// `Buffer.from(string, encoding)`

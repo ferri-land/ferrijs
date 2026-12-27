@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::{rc::Rc, slice};
 
+use crate::utils::raw::Ref;
 use half::f16;
 use rquickjs::{
   ArrayBuffer, Coerced, Ctx, Error, Exception, FromJs, IntoJs, JsLifetime, Object, Result, TypedArray, U8Clamped,
@@ -435,70 +436,15 @@ impl<'js> ObjectBytes<'js> {
       return Ok(Some(ObjectBytes::U8ClampedArray(typed_array)));
     }
 
-    if let Ok(ab) = obj.get::<_, ArrayBuffer<'_>>("buffer") {
-      let offset: usize = obj.get("byteOffset").unwrap_or(0);
-      let length: usize = obj.get("byteLength").unwrap_or_else(|_| ab.len());
-      return Ok(Some(ObjectBytes::DataView(ab, offset, length)));
+    if let Some(memory) = Ref::of(obj.as_value()).memory() {
+      let buffer = memory.buffer.into_value(obj.ctx());
+      let Some(buffer) = buffer.into_object().and_then(ArrayBuffer::from_object) else {
+        return Ok(None);
+      };
+      return Ok(Some(ObjectBytes::DataView(buffer, memory.offset, memory.length)));
     }
 
     Ok(None)
-  }
-
-  pub fn get_array_buffer(&self) -> Result<Option<(ArrayBuffer<'js>, usize, usize)>> {
-    let buffer = match self {
-      ObjectBytes::U8Array(typed_array) => {
-        let byte_length = typed_array.len();
-        (typed_array.arraybuffer()?, byte_length, typed_array.get("byteOffset")?)
-      },
-      ObjectBytes::I8Array(typed_array) => {
-        let byte_length = typed_array.len();
-        (typed_array.arraybuffer()?, byte_length, typed_array.get("byteOffset")?)
-      },
-      ObjectBytes::U16Array(typed_array) => {
-        let byte_length = typed_array.len() * 2;
-        (typed_array.arraybuffer()?, byte_length, typed_array.get("byteOffset")?)
-      },
-      ObjectBytes::I16Array(typed_array) => {
-        let byte_length = typed_array.len() * 2;
-        (typed_array.arraybuffer()?, byte_length, typed_array.get("byteOffset")?)
-      },
-      ObjectBytes::U32Array(typed_array) => {
-        let byte_length = typed_array.len() * 4;
-        (typed_array.arraybuffer()?, byte_length, typed_array.get("byteOffset")?)
-      },
-      ObjectBytes::I32Array(typed_array) => {
-        let byte_length = typed_array.len() * 4;
-        (typed_array.arraybuffer()?, byte_length, typed_array.get("byteOffset")?)
-      },
-      ObjectBytes::U64Array(typed_array) => {
-        let byte_length = typed_array.len() * 8;
-        (typed_array.arraybuffer()?, byte_length, typed_array.get("byteOffset")?)
-      },
-      ObjectBytes::I64Array(typed_array) => {
-        let byte_length = typed_array.len() * 8;
-        (typed_array.arraybuffer()?, byte_length, typed_array.get("byteOffset")?)
-      },
-      ObjectBytes::F16Array(typed_array) => {
-        let byte_length = typed_array.len() * 2;
-        (typed_array.arraybuffer()?, byte_length, typed_array.get("byteOffset")?)
-      },
-      ObjectBytes::F32Array(typed_array) => {
-        let byte_length = typed_array.len() * 4;
-        (typed_array.arraybuffer()?, byte_length, typed_array.get("byteOffset")?)
-      },
-      ObjectBytes::F64Array(typed_array) => {
-        let byte_length = typed_array.len() * 8;
-        (typed_array.arraybuffer()?, byte_length, typed_array.get("byteOffset")?)
-      },
-      ObjectBytes::U8ClampedArray(typed_array) => {
-        let byte_length = typed_array.len();
-        (typed_array.arraybuffer()?, byte_length, typed_array.get("byteOffset")?)
-      },
-      ObjectBytes::DataView(array_buffer, offset, length) => (array_buffer.clone(), *length, *offset),
-      _ => return Ok(None),
-    };
-
-    Ok(Some(buffer))
   }
 }
 

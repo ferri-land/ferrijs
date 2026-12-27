@@ -9,7 +9,6 @@ use crate::node::util::types::{Class, class_of};
 use crate::node::{check, coded};
 use crate::uncaught::tick;
 use crate::utils::alloc::zeroed;
-use crate::utils::bytes::ObjectBytes;
 use crate::utils::native::{Call, Native};
 use crate::utils::raw::Ref;
 
@@ -70,19 +69,16 @@ struct Room<'js> {
   to: usize,
 }
 
-fn length_of(object: &Object<'_>) -> Result<(usize, usize)> {
-  let class = class_of(object.as_raw());
-  let each: usize = match class {
-    Class::ArrayBuffer | Class::SharedArrayBuffer | Class::DataView => 1,
-    _ => object.get("BYTES_PER_ELEMENT")?,
-  };
-  Ok((object.get("byteLength")?, each))
+fn length_of(object: &Object<'_>) -> (usize, usize) {
+  let value = Ref::of(object.as_value());
+  let length = value.memory().map_or(0, |memory| memory.length);
+  (length, value.element_width())
 }
 
 #[allow(clippy::cast_precision_loss)] // No buffer is that long.
 fn room<'js>(ctx: &Ctx<'js>, buffer: &Value<'js>, offset: &Value<'js>, size: &Value<'js>) -> Result<Room<'js>> {
   let object = fillable(ctx, buffer)?;
-  let (length, each) = length_of(&object)?;
+  let (length, each) = length_of(&object);
   let from = if offset.is_undefined() {
     0
   } else {
@@ -121,26 +117,22 @@ pub(crate) fn with_memory<'js, T>(
   with_it: impl FnOnce(&mut [u8]) -> T,
 ) -> Result<T> {
   let gone = || rquickjs::Exception::throw_type(ctx, "The buffer is detached");
-  let (buffer, length, offset) = ObjectBytes::from_array_buffer(object)?
-    .map(|bytes| bytes.get_array_buffer())
-    .transpose()?
-    .flatten()
-    .ok_or_else(gone)?;
-  if length == 0 {
+  let memory = Ref::of(object.as_value()).memory().ok_or_else(gone)?;
+  if memory.length == 0 {
     return Ok(with_it(&mut []));
   }
-  let memory = buffer.as_raw().ok_or_else(gone)?;
+  let start = memory.start.ok_or_else(gone)?;
   // SAFETY: within the buffer, which `object` keeps and nothing else looks at
   // before this returns.
   #[allow(unsafe_code)]
-  let memory = unsafe { std::slice::from_raw_parts_mut(memory.cast::<u8>().as_ptr().add(offset), length) };
-  Ok(with_it(memory))
+  let bytes = unsafe { std::slice::from_raw_parts_mut(start.as_ptr(), memory.length) };
+  Ok(with_it(bytes))
 }
 
 pub(super) const FILL_SYNC: Native = |call| {
   let ctx = call.ctx();
   let Room { object, from, to } = room(ctx, &call.arg(0), &call.arg(1), &call.arg(2))?;
-  with_memory(ctx, &object, |memory| random::fill(&mut memory[from..to]))?;
+  with_memory(ctx, &object, |memory| memory.get_mut(from..to).map(random::fill))?;
   Ok(object.into_value())
 };
 

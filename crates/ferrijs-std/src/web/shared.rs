@@ -20,6 +20,7 @@ use rquickjs::{Coerced, Ctx, Error, JsLifetime, Object, Result, Value, qjs};
 
 use crate::node::util::types::{Class as Kind, class_of};
 use crate::utils::native::{Call, Native, methods};
+use crate::utils::raw::Ref;
 use crate::utils::weight::Weight;
 
 /// What stands before the bytes.
@@ -243,7 +244,7 @@ fn named<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> String {
 
 /// The place that `Atomics.wait` and `notify` are asked about. `None` where the memory is
 /// nobody else's.
-fn place<'js>(call: &Call<'_, 'js>, waits: bool) -> Result<Option<Place>> {
+fn place(call: &Call<'_, '_>, waits: bool) -> Result<Option<Place>> {
   let (ctx, array) = (call.ctx(), call.arg(0));
   let kind = class_of(array.as_raw());
   let is_wide = kind == Kind::BigInt64Array;
@@ -251,9 +252,8 @@ fn place<'js>(call: &Call<'_, 'js>, waits: bool) -> Result<Option<Place>> {
     let message = format!("{} is not an int32 or BigInt64 typed array.", named(ctx, &array));
     return Err(rquickjs::Exception::throw_type(ctx, &message));
   }
-  let object: Object<'js> = array.get()?;
-  let memory: Value<'js> = object.get("buffer")?;
-  let is_shared = class_of(memory.as_raw()) == Kind::SharedArrayBuffer;
+  let memory = Ref::of(&array).memory().ok_or(Error::Unknown)?;
+  let is_shared = class_of(memory.buffer.by_ref().raw()) == Kind::SharedArrayBuffer;
   if waits && !is_shared {
     let message = format!("{} is not a shared typed array.", named(ctx, &array));
     return Err(rquickjs::Exception::throw_type(ctx, &message));
@@ -265,7 +265,9 @@ fn place<'js>(call: &Call<'_, 'js>, waits: bool) -> Result<Option<Place>> {
     index.get::<Coerced<f64>>()?.0
   };
   let index = if index.is_nan() { 0.0 } else { index.trunc() };
-  let length: f64 = object.get("length")?;
+  let width = if is_wide { 8 } else { 4 };
+  #[allow(clippy::cast_precision_loss)] // No memory is as long.
+  let length = (memory.length / width) as f64;
   if index < 0.0 || index >= length {
     let message = "Invalid atomic access index";
     return Err(rquickjs::Exception::throw_range(ctx, message));
@@ -273,16 +275,9 @@ fn place<'js>(call: &Call<'_, 'js>, waits: bool) -> Result<Option<Place>> {
   if !is_shared {
     return Ok(None);
   }
-  // The array may start further in than its memory.
-  let before: usize = object.get("byteOffset")?;
-  let mut length = 0;
-  // SAFETY: a live value, which shared memory never goes from.
-  let start = unsafe { qjs::JS_GetArrayBuffer(ctx.as_raw().as_ptr(), &raw mut length, memory.as_raw()) };
-  if start.is_null() {
-    return Err(Error::Exception);
-  }
+  let start = memory.start.ok_or(Error::Unknown)?;
   #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Within the array.
-  let address = start as usize + before + index as usize * if is_wide { 8 } else { 4 };
+  let address = start.as_ptr() as usize + index as usize * width;
   Ok(Some(Place { address, is_wide }))
 }
 

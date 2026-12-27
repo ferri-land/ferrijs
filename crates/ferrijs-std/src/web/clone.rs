@@ -3,7 +3,7 @@
 use rquickjs::atom::PredefinedAtom;
 use rquickjs::function::{Constructor, Opt, This};
 use rquickjs::object::Property;
-use rquickjs::{ArrayBuffer, Class, Ctx, Function, Object, Result, Value};
+use rquickjs::{ArrayBuffer, Class, Ctx, Error, Function, Object, Result, Value};
 use rustc_hash::FxHashMap;
 
 use super::{messaging, post, wire};
@@ -255,12 +255,14 @@ impl<'c, 'js> Cloning<'c, 'js> {
 
   /// A view of a copy of its buffer, which others of the same share.
   fn view(&mut self, value: Ref<'_, 'c>, class: &str) -> Result<Own<'c>> {
-    let from: Object<'js> = value.to_value(self.ctx).get()?;
-    let buffer: Value<'js> = from.get("buffer")?;
-    let buffer = self.copy(self.own(buffer).by_ref())?;
-    let offset: f64 = from.get("byteOffset")?;
-    let length: f64 = from.get(if class == "DataView" { "byteLength" } else { "length" })?;
-    let (offset, length) = (self.engine.number(offset), self.engine.number(length));
+    let memory = value.memory().ok_or(Error::Unknown)?;
+    let buffer = self.copy(memory.buffer.by_ref())?;
+    let length = memory.length / value.element_width();
+    #[allow(clippy::cast_precision_loss)] // No memory is as long.
+    let (offset, length) = (
+      self.engine.number(memory.offset as f64),
+      self.engine.number(length as f64),
+    );
     self.construct(class, &[buffer.by_ref(), offset.by_ref(), length.by_ref()])
   }
 
