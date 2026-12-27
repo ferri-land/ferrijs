@@ -192,8 +192,8 @@ async fn a_client_that_leaves_aborts_its_request() {
   let out = eval(
     loopback(),
     r"const said = []; let heard; const over = new Promise((done) => (heard = done));
-       const server = await serve((request, response) => { request.on('aborted', () => said.push('aborted')); response.on('close', () => { said.push('close'); heard() }) });
-       const socket = net.connect(server.address().port, '127.0.0.1'); socket.write('GET / HTTP/1.1\r\nHost: a\r\n\r\n'); setTimeout(() => socket.destroy(), 10);
+       const server = await serve((request, response) => { request.on('aborted', () => said.push('aborted')); response.on('close', () => { said.push('close'); heard() }); socket.destroy() });
+       const socket = net.connect(server.address().port, '127.0.0.1'); socket.write('GET / HTTP/1.1\r\nHost: a\r\n\r\n');
        await over; server.close(); return said",
   )
   .await;
