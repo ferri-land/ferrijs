@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use rquickjs::{Ctx, JsLifetime};
+use rquickjs::{Ctx, JsLifetime, qjs};
 
 use mappings::Mappings;
 
@@ -484,30 +484,66 @@ pub fn caller_source_file(ctx: &Ctx<'_>) -> Option<PathBuf> {
   caller_position(ctx).map(|p| PathBuf::from(p.file))
 }
 
-/// `file`, `line`, `col` of the innermost JS frame in a fresh stack
-/// trace -- the caller's own position, in bundled coordinates.
-///
-/// Synthetic frames (`<eval>`, `native`) are skipped: the capture itself
-/// runs through `ctx.eval`, whose frame sits below the native binding
-/// frame, and the caller's frame is the first that names a module.
-#[must_use]
-pub fn capture_frame(ctx: &Ctx<'_>) -> Option<(String, u32, u32)> {
-  capture_frames(ctx).into_iter().next()
+/// The most frames that are looked at for one that names a module.
+const FRAMES: usize = 32;
+
+/// Go through the frames that run in a module's file, innermost first, until `take` has
+/// an answer.
+#[allow(unsafe_code)]
+fn module_frames<R>(ctx: &Ctx<'_>, mut take: impl FnMut(String, u32, u32) -> Option<R>) -> Option<R> {
+  let raw = ctx.as_raw().as_ptr();
+  let mut frames = [const { std::mem::MaybeUninit::<qjs::JSStackFrameInfo>::uninit() }; FRAMES];
+  #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // A handful.
+  // SAFETY: a live context, and room for as many as it is told of.
+  let count = unsafe { qjs::JS_GetStackFrames(raw, frames.as_mut_ptr().cast(), FRAMES as std::ffi::c_int) };
+  frames
+    .iter()
+    .take(usize::try_from(count).unwrap_or(0))
+    .find_map(|frame| {
+      // SAFETY: one of those written. Its name is one of a function that is running, and
+      // the text is let go of once it is copied.
+      let (file, frame) = unsafe {
+        let frame = frame.assume_init_ref();
+        let mut length = 0;
+        let text = qjs::JS_AtomToCStringLen(raw, &raw mut length, frame.filename);
+        if text.is_null() {
+          qjs::JS_FreeValue(raw, qjs::JS_GetException(raw));
+          return None;
+        }
+        #[allow(clippy::cast_possible_truncation)] // It is in memory.
+        let bytes = std::slice::from_raw_parts(text.cast::<u8>(), length as usize);
+        let file = is_module_file(bytes).then(|| String::from_utf8_lossy(bytes).into_owned());
+        qjs::JS_FreeCString(raw, text);
+        (file?, frame)
+      };
+      take(file, u32::try_from(frame.line).ok()?, u32::try_from(frame.column).ok()?)
+    })
 }
 
-/// Every JS frame of a fresh stack trace, innermost first.
+fn is_module_file(name: &[u8]) -> bool {
+  let end = name.rsplit(|byte| *byte == b'.').next().unwrap_or_default();
+  end.len() < name.len()
+    && ["js", "mjs", "cjs", "ts"]
+      .iter()
+      .any(|known| end.eq_ignore_ascii_case(known.as_bytes()))
+}
+
+/// `file`, `line`, `col` of the innermost JS frame: the caller's own position, in bundled
+/// coordinates. What runs in no module's file (`<eval>`, native code) is passed over.
+#[must_use]
+pub fn capture_frame(ctx: &Ctx<'_>) -> Option<(String, u32, u32)> {
+  module_frames(ctx, |file, line, column| Some((file, line, column)))
+}
+
+/// Every JS frame that runs, innermost first.
 #[must_use]
 pub fn capture_frames(ctx: &Ctx<'_>) -> Vec<(String, u32, u32)> {
-  let Ok(ctor) = ctx.globals().get::<_, rquickjs::function::Constructor<'_>>("Error") else {
-    return Vec::new();
-  };
-  let Ok(error) = ctor.construct::<_, rquickjs::Object<'_>>(("",)) else {
-    return Vec::new();
-  };
-  let Ok(Some(stack)) = error.get::<_, Option<String>>("stack") else {
-    return Vec::new();
-  };
-  parse_js_frames(&stack)
+  let mut all = Vec::new();
+  module_frames(ctx, |file, line, column| {
+    all.push((file, line, column));
+    None::<()>
+  });
+  all
 }
 
 /// First module-file `(file, line, col)` frame in a `QuickJS` stack string,

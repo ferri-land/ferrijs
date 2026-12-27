@@ -2,9 +2,7 @@ use ferrijs_std::utils::native::{Call, apply, caught, native};
 use ferrijs_std::utils::raw::Ref;
 use rquickjs::IntoJs as _;
 
-use super::{
-  Class, Ctx, ExpectJs, ExpectPollJs, Function, JsonValue, Object, Value, capture_stack, define_hidden, type_error,
-};
+use super::{Class, Ctx, ExpectJs, ExpectPollJs, Function, JsonValue, Object, Value, define_hidden, type_error};
 
 // ── Matchers as steps ────────────────────────────────────────────────
 //
@@ -245,9 +243,7 @@ fn begin_matcher_step<'js>(
     return None;
   }
   let mut spec = step.spec();
-  if let Some(stack) = capture_stack(ctx)
-    && let Some((file, line, column)) = ferrijs::source_map::first_js_frame(&stack)
-  {
+  if let Some((file, line, column)) = ferrijs::source_map::capture_frame(ctx) {
     spec
       .frames
       .push(ferrijs_test_runner::step::StepFrame::Host { file, line, column });
