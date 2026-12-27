@@ -1068,6 +1068,7 @@ dependencies = [
  "serde",
  "serde_json",
  "simdutf8",
+ "socket2",
  "sysinfo",
  "tempfile",
  "tokio",

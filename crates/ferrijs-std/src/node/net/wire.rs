@@ -671,29 +671,19 @@ impl<'js> Handle<'js> {
   }
 
   /// Whether anything came that nobody has read, by what the system knows now.
-  #[cfg(all(unix, feature = "net"))]
-  #[allow(unsafe_code)]
+  #[cfg(feature = "net")]
   pub(in crate::node) fn has_pending_read(&self) -> bool {
-    use std::os::fd::AsRawFd as _;
-
-    let descriptor = match &*self.shared.stream.borrow() {
-      Some(Stream::Unix(stream)) => stream.as_raw_fd(),
-      Some(stream) => match stream.tcp() {
-        Some(stream) => stream.as_raw_fd(),
-        None => return self.shared.arriving.get(),
-      },
+    let is_waiting = |socket: socket2::SockRef<'_>| {
+      let mut byte = [std::mem::MaybeUninit::uninit()];
+      socket.peek(&mut byte).is_ok_and(|count| count > 0)
+    };
+    let waits = match &*self.shared.stream.borrow() {
+      #[cfg(unix)]
+      Some(Stream::Unix(stream)) => is_waiting(stream.into()),
+      Some(stream) => stream.tcp().is_some_and(|stream| is_waiting(stream.into())),
       None => return false,
     };
-    let mut byte = 0u8;
-    let flags = libc::MSG_PEEK | libc::MSG_DONTWAIT;
-    // SAFETY: the descriptor of a live stream, and room for the one byte.
-    let count = unsafe { libc::recv(descriptor, (&raw mut byte).cast(), 1, flags) };
-    self.shared.arriving.get() || count > 0
-  }
-
-  #[cfg(all(not(unix), feature = "net"))]
-  pub(in crate::node) fn has_pending_read(&self) -> bool {
-    self.shared.arriving.get()
+    waits || self.shared.arriving.get()
   }
 
   /// Read no more than that at once.
