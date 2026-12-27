@@ -1,10 +1,13 @@
 //! Thread-per-core pinned VM executor ([`VmCluster`]).
 //!
 //! By default [`crate::Runtime`] spawns its VM event loop onto the ambient
-//! multi-threaded Tokio work-stealing pool. That is convenient when a host has
-//! a handful of realms, but under high concurrency a realm's `QuickJS` heap
-//! migrates between OS threads on every wakeup — thrashing L1/L2 caches and
-//! turning mimalloc's fast thread-local allocations into cross-thread frees.
+//! multi-threaded Tokio work-stealing pool, where a realm may move between OS
+//! threads from one wakeup to the next. That is the faster of the two for short
+//! scripts a host awaits: the loop and who waits for it mostly share a thread.
+//! On a cluster each answer crosses to another thread, through the one queue
+//! that the host's runtime has for such wakeups. `docs/PERFORMANCE.md` has the
+//! numbers. A cluster is for what needs a realm to stay on its thread, or its
+//! scripts to stay off the host's.
 //!
 //! [`VmCluster`] runs `N` dedicated OS worker threads, each driving a
 //! single-threaded Tokio runtime and [`tokio::task::LocalSet`]. Every realm

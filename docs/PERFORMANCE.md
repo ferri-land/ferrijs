@@ -350,8 +350,7 @@ their results. The tree of tests is made only for a reporter that reads it.
 Instructions retired per iteration on an Apple Silicon Mac, one thread, release build
 with full LTO, best of three. "Before" is 0.14.0 on the published engine, "after" the
 same workload on the patched one. Repeated runs differ by one or two percent.
-Instructions are not time: for these workloads neither wall time nor memory per realm
-was measured.
+Instructions are not time; what came of it in throughput is further down.
 
 | Workload | Before | After | Change |
 | --- | ---: | ---: | ---: |
@@ -394,6 +393,23 @@ objects are built along shapes that are known, an `await` and a promise that Rus
 settles have no function objects, `JSON.parse` and `JSON.stringify` are the engine's
 with their text written in one pass, a global that is put off costs its name alone, and
 a `Map` or a `Set` is read from its records.
+
+Many realms at once, in scripts per second, best of three on the 18 cores of the same
+Mac. Each script builds 50 rows, takes them through JSON, filters them and awaits 25
+times; there are four realms a thread.
+
+| Threads | Before | After |
+| ---: | ---: | ---: |
+| 1 | 39,484 | 76,350 |
+| 2 | 73,189 | 137,014 |
+| 6 | 206,971 | 391,555 |
+| 12 | 359,408 | 643,350 |
+| 18 | 511,574 | 885,582 |
+
+A default realm takes 243 KB, and took 248 KB. The same scripts on a `VmCluster` of 12
+threads, awaited from a Tokio runtime of 12, come to 442,161 a second for 1,000 realms
+against 568,711 without one, and to 370,927 against 605,385 for 18: every answer wakes a
+task of another runtime, and those wakeups take turns at one lock.
 
 A run that waits until its realm is idle is told so by the realm's loop. With a timer of
 5 ms left behind it took 7.7 ms a run when it asked between sleeps, and takes 6.8 ms.
