@@ -55,23 +55,18 @@ fn over<'js>(ctx: &Ctx<'js>, memory: &ArrayBuffer<'js>, part: Option<(usize, usi
 
 fn view<'js>(ctx: &Ctx<'js>, memory: Ref<'_, '_>, part: Option<(usize, usize)>) -> Result<Value<'js>> {
   let raw = ctx.as_raw().as_ptr();
-  let size = |size: usize| match i32::try_from(size) {
-    Ok(size) => qjs::JS_MKVAL(qjs::JS_TAG_INT, size),
-    Err(_) => qjs::JS_NewFloat64(as_number(size)),
-  };
-  let (start, length) = part.unwrap_or((0, 0));
-  let mut args = [memory.raw(), size(start), size(length)];
-  let count = if part.is_some() { 3 } else { 1 };
+  let (start, length) = part.unwrap_or((0, usize::MAX));
   let prototype = BufferPrimordials::get(ctx)?.prototype.as_raw();
   // SAFETY: live values of this context, of which the engine takes references of its own.
-  unsafe {
-    let kind = qjs::JSTypedArrayEnum_JS_TYPED_ARRAY_UINT8;
-    let made = Value::from_raw(ctx.clone(), qjs::JS_NewTypedArray(raw, count, args.as_mut_ptr(), kind));
-    if qjs::JS_IsException(made.as_raw()) || qjs::JS_SetPrototype(raw, made.as_raw(), prototype) < 0 {
-      return Err(rquickjs::Error::Exception);
-    }
-    Ok(made)
+  let made = unsafe {
+    let made = qjs::JS_NewUint8ArrayView(raw, prototype, memory.raw(), start as _, length as _);
+    Value::from_raw(ctx.clone(), made)
+  };
+  // SAFETY: only looked at.
+  if unsafe { qjs::JS_IsException(made.as_raw()) } {
+    return Err(rquickjs::Error::Exception);
   }
+  Ok(made)
 }
 
 /// A `Buffer` over part of the memory of `memory`, an `ArrayBuffer` of either kind.
