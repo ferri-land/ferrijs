@@ -18,7 +18,7 @@ const CASES: &[(&str, &str)] = &[
   ("new Intl.PluralRules('en').selectRange(1, 5)", "other"),
   (
     "JSON.stringify(new Intl.PluralRules('ar').resolvedOptions())",
-    "{\"locale\":\"ar\",\"type\":\"cardinal\",\"minimumIntegerDigits\":1,\"minimumFractionDigits\":0,\"maximumFractionDigits\":3,\"pluralCategories\":[\"zero\",\"one\",\"two\",\"few\",\"many\",\"other\"],\"roundingIncrement\":1,\"roundingMode\":\"halfExpand\",\"roundingPriority\":\"auto\",\"trailingZeroDisplay\":\"auto\"}",
+    "{\"locale\":\"ar\",\"type\":\"cardinal\",\"notation\":\"standard\",\"minimumIntegerDigits\":1,\"minimumFractionDigits\":0,\"maximumFractionDigits\":3,\"pluralCategories\":[\"zero\",\"one\",\"two\",\"few\",\"many\",\"other\"],\"roundingIncrement\":1,\"roundingMode\":\"halfExpand\",\"roundingPriority\":\"auto\",\"trailingZeroDisplay\":\"auto\"}",
   ),
   (
     "Intl.PluralRules('en')",
@@ -197,6 +197,88 @@ const CASES: &[(&str, &str)] = &[
     "[object Intl.NumberFormat]",
   ),
   ("typeof Intl.DateTimeFormat.supportedLocalesOf", "function"),
+  ("escape('a\\u{d800}b'.toLocaleUpperCase())", "A%uD800B"),
+  ("escape('i\\u{d800}i'.toLocaleUpperCase('tr'))", "%u0130%uD800%u0130"),
+  ("'a\\u{d800}'.localeCompare('a\\u{d800}')", "0"),
+  ("new Intl.Collator('en').compare('x\\u{d800}', 'y')", "-1"),
+  (
+    "escape(new Intl.ListFormat('en').format(['a\\u{d800}', '', 'b\\u{dc00}']))",
+    "a%uD800%2C%20%2C%20and%20b%uDC00",
+  ),
+  (
+    "escape([...new Intl.Segmenter('en').segment('a\\u{d800}b')].map((part) => part.segment).join('|'))",
+    "a%7C%uD800%7Cb",
+  ),
+  ("new Intl.ListFormat('en').format('abc')", "a, b, and c"),
+  (
+    "new Intl.ListFormat('en').format(5)",
+    "TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))",
+  ),
+  (
+    "new Intl.ListFormat('en').format({})",
+    "TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))",
+  ),
+  (
+    "new Intl.ListFormat('en').format([{}])",
+    "TypeError: Iterable yielded #<Object> which is not a string",
+  ),
+  (
+    "new Intl.ListFormat('en').format({ [Symbol.iterator]: () => ({ next: () => ({ value: 1, done: false }) }) })",
+    "TypeError: Iterable yielded 1 which is not a string",
+  ),
+  (
+    "((closed) => { try { new Intl.ListFormat('en').format({ [Symbol.iterator]: () => ({ next: () => ({ value: 1 }), return: () => { closed++; return {}; } }) }); } catch { return closed; } })(0)",
+    "1",
+  ),
+  (
+    "JSON.stringify(new Intl.ListFormat('ja', { style: 'narrow', type: 'unit' }).formatToParts(['a', 'b']))",
+    "[{\"type\":\"element\",\"value\":\"a\"},{\"type\":\"element\",\"value\":\"b\"}]",
+  ),
+  (
+    "((kept) => { Date.prototype.getTime = () => 0; try { return new Date(86400000).toLocaleDateString('en-US', { timeZone: 'UTC' }); } finally { Date.prototype.getTime = kept; } })(Date.prototype.getTime)",
+    "1/2/1970",
+  ),
+  (
+    "((kept) => { Number.prototype.valueOf = () => 7; try { return Object(5).toLocaleString('en'); } finally { Number.prototype.valueOf = kept; } })(Number.prototype.valueOf)",
+    "5",
+  ),
+  (
+    "((kept) => { Array.from = () => ['no']; try { return new Intl.ListFormat('en').format(['a', 'b']); } finally { Array.from = kept; } })(Array.from)",
+    "a and b",
+  ),
+  (
+    "Date.prototype.toLocaleString.call({})",
+    "TypeError: Method Date.prototype.toLocaleString called on incompatible receiver #<Object>",
+  ),
+  (
+    "Date.prototype.toLocaleTimeString.call([])",
+    "TypeError: Method Date.prototype.toLocaleTimeString called on incompatible receiver [object Array]",
+  ),
+  (
+    "Number.prototype.toLocaleString.call('5')",
+    "TypeError: Number.prototype.toLocaleString requires that 'this' be a Number",
+  ),
+  (
+    "Number.prototype.toLocaleString.call(new Date(0))",
+    "TypeError: Number.prototype.toLocaleString requires that 'this' be a Number",
+  ),
+  (
+    "BigInt.prototype.toLocaleString.call(5)",
+    "TypeError: BigInt.prototype.toLocaleString requires that 'this' be a BigInt",
+  ),
+  (
+    "['en', 'fr', 'es', 'pt', 'ar', 'ja'].map((locale) => ['standard', 'compact', 'scientific', 'engineering'].map((notation) => [0, 0.001, 1, 2, 1e3, 1e6, 1.2e6, 1.5e6, 999999].map((value) => new Intl.PluralRules(locale, { notation }).select(value)))).join()",
+    "other,other,one,other,other,other,other,other,other,other,other,one,other,other,other,other,other,other,other,other,one,other,other,other,other,other,other,other,other,one,other,other,other,other,other,other,one,one,one,other,other,many,other,other,other,one,one,one,other,other,many,many,many,many,one,many,one,other,other,many,many,many,many,one,many,one,other,other,many,many,many,other,other,other,one,other,other,many,other,other,other,other,other,one,other,other,many,many,many,many,other,many,one,other,other,many,many,many,many,other,many,one,other,other,many,many,many,other,one,one,one,other,other,many,other,other,other,one,one,one,other,other,many,many,many,many,one,many,one,other,other,many,many,many,many,one,many,one,other,other,many,many,many,other,zero,other,one,two,other,other,other,other,many,zero,other,one,two,other,other,other,other,other,zero,other,one,two,other,other,other,other,other,zero,other,one,two,other,other,other,other,many,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other",
+  ),
+  // Node gives "{\"locale\":\"fr\",\"type\":\"cardinal\",\"notation\":\"compact\",\"compactDisplay\":\"long\",\"minimumIntegerDigits\":1,\"minimumSignificantDigits\":1,\"maximumSignificantDigits\":2,\"pluralCategories\":[\"one\",\"many\",\"other\"],\"roundingIncrement\":1,\"roundingMode\":\"halfExpand\",\"roundingPriority\":\"morePrecision\",\"trailingZeroDisplay\":\"auto\"}": ECMA-402 lists the fraction digits beside the significant ones, as V8's own NumberFormat does
+  (
+    "JSON.stringify(new Intl.PluralRules('fr', { notation: 'compact', compactDisplay: 'long' }).resolvedOptions())",
+    "{\"locale\":\"fr\",\"type\":\"cardinal\",\"notation\":\"compact\",\"compactDisplay\":\"long\",\"minimumIntegerDigits\":1,\"minimumFractionDigits\":0,\"maximumFractionDigits\":0,\"minimumSignificantDigits\":1,\"maximumSignificantDigits\":2,\"pluralCategories\":[\"one\",\"many\",\"other\"],\"roundingIncrement\":1,\"roundingMode\":\"halfExpand\",\"roundingPriority\":\"morePrecision\",\"trailingZeroDisplay\":\"auto\"}",
+  ),
+  (
+    "((read) => { new Intl.PluralRules('en', new Proxy({}, { get(_, key) { read.push(key); } })); return read.join(); })([])",
+    "localeMatcher,type,notation,compactDisplay,minimumIntegerDigits,minimumFractionDigits,maximumFractionDigits,minimumSignificantDigits,maximumSignificantDigits,roundingIncrement,roundingMode,roundingPriority,trailingZeroDisplay",
+  ),
 ];
 
 #[test]

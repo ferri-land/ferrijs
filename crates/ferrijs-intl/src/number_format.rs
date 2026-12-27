@@ -79,6 +79,21 @@ pub(crate) struct Digits {
 }
 
 impl Digits {
+  /// `ComputeExponent(x)` and the rounded significand.
+  pub(crate) fn exponent_split(&self, value: &Decimal, exponent_for: impl Fn(i16) -> i16) -> (Decimal, i16) {
+    if value.absolute.is_zero() {
+      return (self.round(value), 0);
+    }
+    let magnitude = value.absolute.nonzero_magnitude_start();
+    let exponent = exponent_for(magnitude);
+    let rounded = self.round(&shifted(value, -exponent));
+    if rounded.absolute.is_zero() || rounded.absolute.nonzero_magnitude_start() == magnitude - exponent {
+      return (rounded, exponent);
+    }
+    let exponent = exponent_for(magnitude + 1);
+    (self.round(&shifted(value, -exponent)), exponent)
+  }
+
   /// `SetNumberFormatDigitOptions(intlObj, options, mnfdDefault, mxfdDefault, notation)`.
   pub(crate) fn read<'js>(
     ctx: &Ctx<'js>,
@@ -357,7 +372,7 @@ impl Numeric {
   /// taken exactly; anything else through `ToNumber`.
   pub(crate) fn from_js<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> Result<Self> {
     if value.is_big_int() {
-      let text = bigint_text(ctx, value)?;
+      let text = bigint_text(value)?;
       return Ok(Decimal::try_from_str(&text).map_or(Self::NaN, Self::Finite));
     }
     if let Some(text) = value.as_string() {
@@ -417,9 +432,8 @@ impl Numeric {
   }
 }
 
-fn bigint_text<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> Result<String> {
-  let string: Function<'js> = ctx.globals().get("String")?;
-  string.call((value.clone(),))
+fn bigint_text(value: &Value<'_>) -> Result<String> {
+  Ok(value.get::<Coerced<String>>()?.0)
 }
 
 enum Affixes {
@@ -451,6 +465,8 @@ pub(crate) struct NumberFormatCore {
   plurals: PluralRules,
   minus_sign: String,
   plus_sign: String,
+  /// Whether the currency formatter's own text is the whole answer.
+  is_straight: bool,
 }
 
 /// `InitializeNumberFormat` to the core that formats under it.
@@ -678,7 +694,7 @@ fn build(ctx: &Ctx<'_>, data_locale: &Locale, locale: String, settings: Settings
   let plus_sign = sign_text("+1", icu::decimal::parts::PLUS_SIGN);
   let numbering_system =
     locale::keyword_value(data_locale, "nu").unwrap_or_else(|| default_numbering_system(data_locale));
-  Ok(NumberFormatCore {
+  let mut core = NumberFormatCore {
     locale,
     numbering_system,
     style: settings.style,
@@ -698,7 +714,10 @@ fn build(ctx: &Ctx<'_>, data_locale: &Locale, locale: String, settings: Settings
     plurals,
     minus_sign,
     plus_sign,
-  })
+    is_straight: false,
+  };
+  core.is_straight = core.writes_straight();
+  Ok(core)
 }
 
 /// `GetBooleanOrStringNumberFormatOption(options, "useGrouping", ...)`:
@@ -869,7 +888,7 @@ impl NumberFormatCore {
         (rounded, number)
       },
       Notation::Scientific | Notation::Engineering => {
-        let (mantissa, exponent) = self.exponent_split(value, |magnitude| {
+        let (mantissa, exponent) = self.digits.exponent_split(value, |magnitude| {
           if self.notation == Notation::Engineering {
             magnitude.div_euclid(3) * 3
           } else {
@@ -897,7 +916,7 @@ impl NumberFormatCore {
         let Some(compact) = &self.compact else {
           return (value.clone(), Vec::new());
         };
-        let (significand, exponent) = self.exponent_split(value, |magnitude| {
+        let (significand, exponent) = self.digits.exponent_split(value, |magnitude| {
           i16::from(compact.compact_exponent_for_magnitude(magnitude))
         });
         let mut absolute = significand.clone();
@@ -914,21 +933,6 @@ impl NumberFormatCore {
         (signed, number)
       },
     }
-  }
-
-  /// `ComputeExponent(numberFormat, x)` and the rounded significand.
-  fn exponent_split(&self, value: &Decimal, exponent_for: impl Fn(i16) -> i16) -> (Decimal, i16) {
-    if value.absolute.is_zero() {
-      return (self.digits.round(value), 0);
-    }
-    let magnitude = value.absolute.nonzero_magnitude_start();
-    let exponent = exponent_for(magnitude);
-    let rounded = self.digits.round(&shifted(value, -exponent));
-    if rounded.absolute.is_zero() || rounded.absolute.nonzero_magnitude_start() == magnitude - exponent {
-      return (rounded, exponent);
-    }
-    let exponent = exponent_for(magnitude + 1);
-    (self.digits.round(&shifted(value, -exponent)), exponent)
   }
 
   /// Replace the digits a style formatter wrote with `number`, and name
@@ -1024,7 +1028,34 @@ impl NumberFormatCore {
       let signed = self.with_sign_display(self.digits.round(decimal), value);
       return writeable::Writeable::write_to_string(&self.decimal.format(&signed)).into_owned();
     }
+    if self.is_straight
+      && let Some(text) = self.currency_text(value)
+    {
+      return text;
+    }
     parts::concat(&self.parts(value))
+  }
+
+  /// What the currency formatter writes, digits and all.
+  fn currency_text(&self, value: &Numeric) -> Option<String> {
+    let (Affixes::Currency(formatter), Notation::Standard, Numeric::Finite(decimal)) =
+      (&self.affixes, self.notation, value)
+    else {
+      return None;
+    };
+    let signed = self.with_sign_display(self.digits.round(decimal), value);
+    Some(writeable::Writeable::write_to_string(&formatter.format_fixed_decimal(&signed)).into_owned())
+  }
+
+  /// The grouping or the numbering system that was asked for may not be the one that the
+  /// currency formatter has. Numbers with few and many digits tell.
+  fn writes_straight(&self) -> bool {
+    [0, 7, -1234, 1_234_567].into_iter().all(|probe| {
+      let probe = Numeric::Finite(Decimal::from(probe));
+      self
+        .currency_text(&probe)
+        .is_some_and(|text| text == parts::concat(&self.parts(&probe)))
+    })
   }
 
   fn resolved_options<'js>(&self, ctx: Ctx<'js>) -> Result<Object<'js>> {

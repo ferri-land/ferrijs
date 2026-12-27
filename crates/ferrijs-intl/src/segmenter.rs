@@ -49,8 +49,7 @@ struct Segmentation {
 }
 
 impl Segmentation {
-  fn new(input: &str, granularity: Granularity) -> Self {
-    let units: Vec<u16> = input.encode_utf16().collect();
+  fn new(units: Vec<u16>, granularity: Granularity) -> Self {
     let mut word_like = None;
     let breaks = match granularity {
       Granularity::Grapheme => GraphemeClusterSegmenter::new().segment_utf16(&units).collect(),
@@ -93,7 +92,10 @@ impl Segmentation {
     let start = self.breaks[position];
     let end = self.breaks[position + 1];
     let object = Object::new(ctx.clone())?;
-    object.set("segment", String::from_utf16_lossy(&self.units[start..end]))?;
+    object.set(
+      "segment",
+      rquickjs::String::from_utf16(ctx.clone(), &self.units[start..end])?,
+    )?;
     object.set("index", start)?;
     object.set("input", input.clone())?;
     if let Some(like) = &self.word_like {
@@ -106,15 +108,11 @@ impl Segmentation {
 #[rquickjs::methods(rename_all = "camelCase")]
 impl<'js> Segmenter {
   pub fn segment(&self, ctx: Ctx<'js>, input: Opt<Value<'js>>) -> Result<Class<'js, Segments<'js>>> {
-    let text = input.0.map_or_else(
-      || Ok("undefined".to_owned()),
-      |v| v.get::<Coerced<String>>().map(|s| s.0),
-    )?;
-    let input = rquickjs::String::from_str(ctx.clone(), &text)?;
+    let input = crate::collator::text_or_undefined(&ctx, input)?;
     Class::instance(
       ctx,
       Segments {
-        segmentation: Rc::new(Segmentation::new(&text, self.granularity)),
+        segmentation: Rc::new(Segmentation::new(input.to_utf16()?, self.granularity)),
         input,
       },
     )

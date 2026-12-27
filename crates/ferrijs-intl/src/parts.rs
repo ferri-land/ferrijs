@@ -22,16 +22,24 @@ impl Recorder {
   /// Each segment under the innermost part it was written in: a digit
   /// a currency formatter wrote is an `integer`.
   pub(crate) fn record(writeable: &impl Writeable) -> Vec<(Option<Part>, String)> {
-    Self::segments(writeable)
-      .into_iter()
-      .map(|(stack, text)| (stack.last().copied(), text))
-      .fold(Vec::new(), |mut out, (part, text)| {
-        match out.last_mut() {
-          Some((last_part, last)) if *last_part == part => last.push_str(&text),
-          _ => out.push((part, text)),
-        }
-        out
-      })
+    let mut innermost = Innermost::default();
+    match writeable.write_to_parts(&mut innermost) {
+      Ok(()) => innermost.segments,
+      Err(_) => Vec::new(),
+    }
+  }
+
+  /// [`Self::record`] where what was written as a part of its own is one, next to another
+  /// of the kind.
+  pub(crate) fn record_each(writeable: &impl Writeable) -> Vec<(Option<Part>, String)> {
+    let mut innermost = Innermost {
+      is_each: true,
+      ..Innermost::default()
+    };
+    match writeable.write_to_parts(&mut innermost) {
+      Ok(()) => innermost.segments,
+      Err(_) => Vec::new(),
+    }
   }
 
   /// Each segment under every part it was written in: a digit a date
@@ -44,6 +52,39 @@ impl Recorder {
       Ok(()) => recorder.segments,
       Err(_) => Vec::new(),
     }
+  }
+}
+
+/// A [`Recorder`] that forgets every part but the innermost.
+#[derive(Default)]
+struct Innermost {
+  segments: Vec<(Option<Part>, String)>,
+  part: Option<Part>,
+  is_each: bool,
+  is_begun: bool,
+}
+
+impl fmt::Write for Innermost {
+  fn write_str(&mut self, text: &str) -> fmt::Result {
+    match self.segments.last_mut() {
+      _ if text.is_empty() => {},
+      Some((part, last)) if *part == self.part && !self.is_begun => last.push_str(text),
+      _ => self.segments.push((self.part, text.to_owned())),
+    }
+    self.is_begun = false;
+    Ok(())
+  }
+}
+
+impl PartsWrite for Innermost {
+  type SubPartsWrite = Self;
+
+  fn with_part(&mut self, part: Part, mut f: impl FnMut(&mut Self) -> fmt::Result) -> fmt::Result {
+    let outer = self.part.replace(part);
+    self.is_begun = self.is_each;
+    let result = f(self);
+    self.part = outer;
+    result
   }
 }
 

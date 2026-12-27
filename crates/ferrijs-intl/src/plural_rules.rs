@@ -1,5 +1,8 @@
 //! `Intl.PluralRules`.
 
+use fixed_decimal::CompactDecimal;
+use icu::decimal::CompactDecimalFormatter;
+use icu::decimal::options::CompactDecimalFormatterOptions;
 use icu::locale::Locale;
 use icu::plurals::{PluralCategory, PluralRules as IcuPluralRules, PluralRulesPreferences, PluralRulesWithRanges};
 use rquickjs::atom::PredefinedAtom;
@@ -20,6 +23,13 @@ pub struct PluralRules {
   kind: &'static str,
   #[qjs(skip_trace)]
   digits: Digits,
+  #[qjs(skip_trace)]
+  notation: &'static str,
+  #[qjs(skip_trace)]
+  compact_display: &'static str,
+  /// What tells the exponent of the compact notation, where that is the one.
+  #[qjs(skip_trace)]
+  compact: Option<CompactDecimalFormatter>,
   #[qjs(skip_trace)]
   rules: PluralRulesWithRanges<IcuPluralRules>,
 }
@@ -55,6 +65,7 @@ impl PluralRules {
       &["standard", "scientific", "engineering", "compact"],
     )?
     .unwrap_or("standard");
+    let compact_display = options::string(ctx, options, "compactDisplay", &["short", "long"])?.unwrap_or("short");
     let digits = Digits::read(ctx, options, (0, 3), notation == "compact")?;
     let found = locale::negotiate(&requested, &crate::state::state(ctx)?.default_locale);
     let data_locale = Locale::from(found.id.clone());
@@ -65,10 +76,27 @@ impl PluralRules {
       PluralRulesWithRanges::try_new_cardinal(prefs)
     }
     .map_err(|error| Exception::throw_range(ctx, &format!("Intl.PluralRules: {error}")))?;
+    let compact_options = CompactDecimalFormatterOptions::default();
+    let compact = match (notation, compact_display) {
+      ("compact", "long") => Some(CompactDecimalFormatter::try_new_long(
+        (&data_locale).into(),
+        compact_options,
+      )),
+      ("compact", _) => Some(CompactDecimalFormatter::try_new_short(
+        (&data_locale).into(),
+        compact_options,
+      )),
+      _ => None,
+    }
+    .transpose()
+    .map_err(|error| Exception::throw_range(ctx, &format!("Intl.PluralRules: {error}")))?;
     Ok(Self {
       locale: data_locale.to_string(),
       kind,
       digits,
+      notation,
+      compact_display,
+      compact,
       rules,
     })
   }
@@ -76,10 +104,21 @@ impl PluralRules {
   /// `ResolvePlural`: the category of the value as it would be
   /// formatted, rounding and all.
   fn category(&self, value: &Numeric) -> PluralCategory {
-    match value {
-      Numeric::Finite(decimal) => self.rules.rules().category_for(&self.digits.round(decimal)),
-      _ => PluralCategory::Other,
+    let Numeric::Finite(decimal) = value else {
+      return PluralCategory::Other;
+    };
+    let rules = self.rules.rules();
+    if self.notation == "standard" {
+      return rules.category_for(&self.digits.round(decimal));
     }
+    let (significand, exponent) = self.digits.exponent_split(decimal, |magnitude| match &self.compact {
+      Some(compact) => i16::from(compact.compact_exponent_for_magnitude(magnitude)),
+      None if self.notation == "engineering" => magnitude.div_euclid(3) * 3,
+      None => magnitude,
+    });
+    // The rules ask of an exponent whether it is one of 0 to 5, which none below zero is.
+    let exponent = u8::try_from(exponent).unwrap_or(6);
+    rules.category_for(&CompactDecimal::from_significand_and_exponent(significand, exponent))
   }
 }
 
@@ -112,6 +151,10 @@ impl<'js> PluralRules {
     let object = Object::new(ctx.clone())?;
     object.set("locale", self.locale.as_str())?;
     object.set("type", self.kind)?;
+    object.set("notation", self.notation)?;
+    if self.compact.is_some() {
+      object.set("compactDisplay", self.compact_display)?;
+    }
     self.digits.resolved(&object)?;
     let categories = Array::new(ctx)?;
     let present: Vec<PluralCategory> = self.rules.rules().categories().collect();

@@ -29,8 +29,10 @@ pub(crate) struct CollatorCore {
 }
 
 impl CollatorCore {
-  pub(crate) fn compare(&self, left: &str, right: &str) -> Ordering {
-    self.collator.compare(left, right)
+  /// By the engine's own bytes, which are not copied where the text is ASCII.
+  fn compare<'js>(&self, left: rquickjs::String<'js>, right: rquickjs::String<'js>) -> Result<Ordering> {
+    let (left, right) = (left.to_cstring()?, right.to_cstring()?);
+    Ok(self.collator.compare_utf8(left.as_bytes(), right.as_bytes()))
   }
 }
 
@@ -159,11 +161,13 @@ impl<'js> Collator<'js> {
       return Ok(bound);
     }
     let core = Rc::clone(&this.0.borrow().core);
-    let bound = Function::new(ctx, move |left: Opt<Coerced<String>>, right: Opt<Coerced<String>>| {
-      let left = left.0.map_or_else(|| "undefined".to_owned(), |s| s.0);
-      let right = right.0.map_or_else(|| "undefined".to_owned(), |s| s.0);
-      ordering(core.compare(&left, &right))
-    })?
+    let bound = Function::new(
+      ctx,
+      move |ctx: Ctx<'js>, left: Opt<Value<'js>>, right: Opt<Value<'js>>| -> Result<i32> {
+        let left = text_or_undefined(&ctx, left)?;
+        core.compare(left, text_or_undefined(&ctx, right)?).map(ordering)
+      },
+    )?
     .with_length(2)?
     .with_name("")?;
     this.0.borrow_mut().bound_compare = Some(bound.clone());
@@ -186,6 +190,14 @@ impl<'js> Collator<'js> {
   #[qjs(prop, rename = PredefinedAtom::SymbolToStringTag, configurable)]
   pub fn to_string_tag() -> &'static str {
     "Intl.Collator"
+  }
+}
+
+/// `ToString(value)`, of which what is not given is `undefined`.
+pub(crate) fn text_or_undefined<'js>(ctx: &Ctx<'js>, value: Opt<Value<'js>>) -> Result<rquickjs::String<'js>> {
+  match value.0 {
+    Some(value) => Ok(value.get::<Coerced<rquickjs::String<'js>>>()?.0),
+    None => rquickjs::String::from_str(ctx.clone(), "undefined"),
   }
 }
 
@@ -219,10 +231,7 @@ pub(crate) fn locale_compare<'js>(
   options: Opt<Value<'js>>,
 ) -> Result<i32> {
   let this = crate::prototypes::this_string(&ctx, &this.0, "localeCompare")?;
-  let that = that.0.map_or_else(
-    || Ok("undefined".to_owned()),
-    |v| v.get::<Coerced<String>>().map(|s| s.0),
-  )?;
+  let that = text_or_undefined(&ctx, that)?;
   let defaults =
     locales.0.as_ref().is_none_or(Value::is_undefined) && options.0.as_ref().is_none_or(Value::is_undefined);
   let cached = defaults
@@ -237,5 +246,5 @@ pub(crate) fn locale_compare<'js>(
     }
     core
   };
-  Ok(ordering(core.compare(&this, &that)))
+  core.compare(this, that).map(ordering)
 }

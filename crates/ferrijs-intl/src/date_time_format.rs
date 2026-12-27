@@ -841,10 +841,7 @@ fn part_name(part: Part) -> &'static str {
 fn time_value<'js>(ctx: &Ctx<'js>, date: Option<Value<'js>>) -> Result<f64> {
   let value = match date {
     Some(value) if !value.is_undefined() => value.get::<Coerced<f64>>()?.0,
-    _ => {
-      let now: Function<'js> = ctx.globals().get::<_, Object<'js>>("Date")?.get("now")?;
-      now.call::<_, f64>(())?
-    },
+    _ => ctx.date_now(),
   };
   time_clip(ctx, value)
 }
@@ -952,10 +949,15 @@ fn date_method<'js>(
   options: Opt<Value<'js>>,
   required: Wanted,
   defaults: Wanted,
+  method: &str,
 ) -> Result<String> {
-  let date_prototype: Object<'js> = ctx.globals().get::<_, Object<'js>>("Date")?.get("prototype")?;
-  let get_time: Function<'js> = date_prototype.get("getTime")?;
-  let time: f64 = get_time.call((This(this.clone()),))?;
+  let Some(time) = this.is_date().then(|| this.primitive().as_number()).flatten() else {
+    let shown = crate::prototypes::receiver(this);
+    return Err(Exception::throw_type(
+      ctx,
+      &format!("Method Date.prototype.{method} called on incompatible receiver {shown}"),
+    ));
+  };
   if time.is_nan() {
     return Ok("Invalid Date".to_owned());
   }
@@ -970,7 +972,15 @@ pub(crate) fn to_locale_string<'js>(
   locales: Opt<Value<'js>>,
   options: Opt<Value<'js>>,
 ) -> Result<String> {
-  date_method(&ctx, &this.0, locales, options, Wanted::Any, Wanted::Any)
+  date_method(
+    &ctx,
+    &this.0,
+    locales,
+    options,
+    Wanted::Any,
+    Wanted::Any,
+    "toLocaleString",
+  )
 }
 
 /// `Date.prototype.toLocaleDateString(locales, options)`.
@@ -980,7 +990,15 @@ pub(crate) fn to_locale_date_string<'js>(
   locales: Opt<Value<'js>>,
   options: Opt<Value<'js>>,
 ) -> Result<String> {
-  date_method(&ctx, &this.0, locales, options, Wanted::Date, Wanted::Date)
+  date_method(
+    &ctx,
+    &this.0,
+    locales,
+    options,
+    Wanted::Date,
+    Wanted::Date,
+    "toLocaleDateString",
+  )
 }
 
 /// `Date.prototype.toLocaleTimeString(locales, options)`.
@@ -990,5 +1008,13 @@ pub(crate) fn to_locale_time_string<'js>(
   locales: Opt<Value<'js>>,
   options: Opt<Value<'js>>,
 ) -> Result<String> {
-  date_method(&ctx, &this.0, locales, options, Wanted::Time, Wanted::Time)
+  date_method(
+    &ctx,
+    &this.0,
+    locales,
+    options,
+    Wanted::Time,
+    Wanted::Time,
+    "toLocaleTimeString",
+  )
 }
