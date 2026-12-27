@@ -89,8 +89,8 @@ impl Direct {
 
 /// A read that waits, by what it is answered through. The values are its own.
 pub(super) enum Request {
-  /// The functions of the promise a script was given.
-  Promise(qjs::JSValue, qjs::JSValue),
+  /// The promise a script was given.
+  Promise(qjs::JSValue),
   Direct(Rc<Direct>),
   Pipe(qjs::JSValue),
   Tee(qjs::JSValue),
@@ -103,16 +103,14 @@ pub(super) enum Request {
 
 impl Request {
   pub fn promise<'a>(w: W<'a, '_>) -> Result<(Own<'a>, Self)> {
-    let (promise, keep, fail) = w.engine().promise()?;
-    Ok((promise, Self::Promise(keep.into_raw(), fail.into_raw())))
+    let promise = w.engine().pending()?;
+    let own = promise.by_ref().to_own().into_raw();
+    Ok((promise, Self::Promise(own)))
   }
 
   fn each(&self, visit: &mut dyn FnMut(qjs::JSValue)) {
     match self {
-      Self::Promise(keep, fail) => {
-        visit(*keep);
-        visit(*fail);
-      },
+      Self::Promise(promise) => visit(*promise),
       Self::Direct(direct) => visit(direct.value.raw()),
       Self::Pipe(on) | Self::Tee(on) | Self::TeeBytes(on) | Self::TeeInto(on, _) | Self::Iterate(on) => visit(*on),
     }
@@ -121,9 +119,9 @@ impl Request {
   pub fn chunk(self, w: W<'_, '_>, chunk: Own<'_>) -> Result<()> {
     let own = |value| w.engine().plain(value);
     match self {
-      Self::Promise(keep, fail) => {
-        let (keep, _fail) = (own(keep), own(fail));
-        w.settle(keep.by_ref(), w.result(chunk, false)?.by_ref())
+      Self::Promise(promise) => {
+        own(promise).by_ref().settle(true, w.result(chunk, false)?.by_ref());
+        Ok(())
       },
       Self::Direct(direct) => {
         direct.answer(DirectState::Chunk, chunk);
@@ -141,10 +139,11 @@ impl Request {
   pub fn close(self, w: W<'_, '_>, memory: Option<Own<'_>>) -> Result<()> {
     let own = |value| w.engine().plain(value);
     match self {
-      Self::Promise(keep, fail) => {
-        let (keep, _fail) = (own(keep), own(fail));
+      Self::Promise(promise) => {
+        let promise = own(promise);
         let value = memory.map_or_else(|| w.undefined(), |memory| w.own(memory.by_ref()));
-        w.settle(keep.by_ref(), w.result(value, true)?.by_ref())
+        promise.by_ref().settle(true, w.result(value, true)?.by_ref());
+        Ok(())
       },
       Self::Direct(direct) => {
         direct.answer(DirectState::Done, w.undefined());
@@ -164,9 +163,9 @@ impl Request {
   pub fn fail(self, w: W<'_, '_>, reason: Ref<'_, '_>) -> Result<()> {
     let own = |value| w.engine().plain(value);
     match self {
-      Self::Promise(keep, fail) => {
-        let (_keep, fail) = (own(keep), own(fail));
-        w.settle(fail.by_ref(), reason)
+      Self::Promise(promise) => {
+        own(promise).by_ref().settle(false, reason);
+        Ok(())
       },
       Self::Direct(direct) => {
         direct.answer(DirectState::Failed, w.own(reason));

@@ -13,6 +13,7 @@ use super::work::{Failure, Outcome, Work, value};
 use crate::node::{check, coded};
 use crate::permissions::check_read;
 use crate::utils::native::caught;
+use crate::utils::pending::Pending;
 
 /// What an entry is, as `UV_DIRENT_*` numbers it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -306,12 +307,9 @@ fn answer<'js>(
     crate::uncaught::queue_tick(ctx, &callback.get()?, &args)?;
     return Ok(Value::new_undefined(ctx.clone()));
   }
-  let (promise, keep, fail) = rquickjs::Promise::new(ctx)?;
-  match result {
-    Ok(value) => keep.call::<_, ()>((value,))?,
-    Err(error) => fail.call::<_, ()>((caught(ctx, error)?,))?,
-  }
-  Ok(promise.into_value())
+  let (promise, pending) = Pending::new(ctx)?;
+  pending.settle(result);
+  Ok(promise)
 }
 
 #[rquickjs::methods(rename_all = "camelCase")]

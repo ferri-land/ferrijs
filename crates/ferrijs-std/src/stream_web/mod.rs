@@ -360,16 +360,6 @@ impl<'a, 'js> W<'a, 'js> {
       .and_then(|link| to.of(link.0.get(self.engine())))
       .ok_or_else(|| self.invalid_this(class))
   }
-
-  /// Settle a promise through one of the functions that were made with it.
-  fn settle(self, function: Ref<'_, '_>, value: Ref<'_, '_>) -> Result<()> {
-    if function.is_function() {
-      self
-        .here(function)
-        .call(self.undefined().by_ref(), &[self.here(value)])?;
-    }
-    Ok(())
-  }
 }
 
 const ILLEGAL: Native = |call| {

@@ -258,27 +258,90 @@ fn enqueue_body(ctx: &Ctx<'_>, to: Enqueue, body: Tick, args: &[Ref<'_, '_>]) ->
   Ok(())
 }
 
+/// What a [`react`] runs, with whether the promise was kept, what it came to, and the
+/// values that were held for this.
+pub(crate) type Reaction = for<'a, 'js> fn(&'a Ctx<'js>, bool, Ref<'a, 'a>, &[Ref<'a, 'a>]) -> rquickjs::Result<()>;
+
+/// Have `body` run once `promise` is settled, as a reaction of the engine's own: there is
+/// no function for it and no other promise. Its throw is reported.
+pub(crate) fn react(ctx: &Ctx<'_>, promise: Ref<'_, '_>, body: Reaction, held: &[Ref<'_, '_>]) -> rquickjs::Result<()> {
+  const MOST: usize = 6;
+  assert!(held.len() <= MOST, "a reaction that holds too much");
+  let mut data = [qjs::JS_UNDEFINED; MOST];
+  for (place, value) in data.iter_mut().zip(held) {
+    *place = value.raw();
+  }
+  #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // A handful.
+  let count = held.len() as qjs::c_int;
+  // SAFETY: a live context and values of it, of which the engine takes references of its own.
+  let is_set = unsafe {
+    let raw = ctx.as_raw().as_ptr();
+    qjs::JS_PromiseReact(
+      raw,
+      promise.raw(),
+      Some(reaction_job),
+      body as *mut _,
+      count,
+      data.as_mut_ptr(),
+    )
+  };
+  if is_set < 0 {
+    return Err(rquickjs::Error::Exception);
+  }
+  Ok(())
+}
+
+unsafe extern "C" fn reaction_job(
+  raw: *mut qjs::JSContext,
+  is_reject: bool,
+  value: qjs::JSValue,
+  body: *mut std::ffi::c_void,
+  count: qjs::c_int,
+  held: *mut qjs::JSValue,
+) -> qjs::JSValue {
+  // SAFETY: what `react` gave the engine, alive for the length of the job.
+  unsafe {
+    run_body(raw, held, usize::try_from(count).unwrap_or(0), |ctx, held| {
+      let body = std::mem::transmute::<*mut std::ffi::c_void, Reaction>(body);
+      body(ctx, !is_reject, Ref::from_raw(Engine::new(ctx), value), held)
+    })
+  }
+}
+
 unsafe extern "C" fn tick_job(raw: *mut qjs::JSContext, argc: qjs::c_int, argv: *mut qjs::JSValue) -> qjs::JSValue {
+  // SAFETY: the arguments `tick` queued: the body's address, and what the body takes. They
+  // are alive for the length of the job.
+  unsafe {
+    let mut address = 0.0;
+    qjs::JS_ToFloat64(raw, &raw mut address, *argv);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // An address, put there whole.
+    let body = std::mem::transmute::<usize, Tick>(address as usize);
+    let count = usize::try_from(argc).unwrap_or(1) - 1;
+    run_body(raw, argv.add(1), count, body)
+  }
+}
+
+/// Run `body` with some values as a job, whose throw is reported.
+///
+/// # Safety
+///
+/// A live context, and `count` live values of it, of which there are at most six.
+unsafe fn run_body(
+  raw: *mut qjs::JSContext,
+  values: *const qjs::JSValue,
+  count: usize,
+  body: impl for<'a, 'js> FnOnce(&'a Ctx<'js>, &[Ref<'a, 'a>]) -> rquickjs::Result<()>,
+) -> qjs::JSValue {
   let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-    // SAFETY: the arguments `tick` queued: the body's address, and what the body
-    // takes. They are alive for the length of the job.
-    let (ctx, body, args) = unsafe {
-      let ctx = Ctx::from_raw(NonNull::new_unchecked(raw));
-      let values = std::slice::from_raw_parts(argv, usize::try_from(argc).unwrap_or(0));
-      let mut address = 0.0;
-      qjs::JS_ToFloat64(raw, &raw mut address, values[0]);
-      #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // An address, put there whole.
-      let body = std::mem::transmute::<usize, Tick>(address as usize);
-      (ctx, body, &values[1..])
-    };
+    // SAFETY: the caller's.
+    let ctx = unsafe { Ctx::from_raw(NonNull::new_unchecked(raw)) };
     let engine = Engine::new(&ctx);
-    // SAFETY: as above.
-    let borrow = |value: &qjs::JSValue| unsafe { Ref::from_raw(engine, *value) };
-    let mut few = [borrow(&qjs::JS_UNDEFINED); 6];
-    for (place, value) in few.iter_mut().zip(args) {
-      *place = borrow(value);
+    let mut few = [unsafe { Ref::from_raw(engine, qjs::JS_UNDEFINED) }; 6];
+    for (at, place) in few.iter_mut().enumerate().take(count) {
+      // SAFETY: as above.
+      *place = unsafe { Ref::from_raw(engine, *values.add(at)) };
     }
-    if let Err(error) = body(&ctx, &few[..args.len()]) {
+    if let Err(error) = body(&ctx, &few[..count]) {
       if !error.is_exception() {
         let _ = rquickjs::CaughtError::from_error(&ctx, error).throw(&ctx);
       }

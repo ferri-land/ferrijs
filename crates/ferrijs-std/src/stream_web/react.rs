@@ -5,11 +5,11 @@
 //! promise of an `async` function that never waited, the reaction is one
 //! microtask. It is queued as one, at the point where the promise's own would be.
 
-use rquickjs::Result;
+use rquickjs::{Ctx, Result};
 
 use super::{W, bytes, from, pipe, readable, tee, transform, web, writable};
 use crate::uncaught::microtask;
-use crate::utils::native::{Call, native_raw};
+use crate::utils::native::native_raw;
 use crate::utils::raw::{Own, Ref};
 
 /// What a source, sink or transformer answers with.
@@ -112,22 +112,15 @@ pub(super) fn react(w: W<'_, '_>, answer: Result<Answer<'_>>, on: Ref<'_, '_>, s
   }
   let step = w.engine().int(step as i32);
   let held = [w.here(on), step.by_ref()];
-  let kept = native_raw(w.engine(), c"", 1, &held, |call| resume(&call, true))?;
-  let broken = native_raw(w.engine(), c"", 1, &held, |call| resume(&call, false))?;
-  promise.then(kept.by_ref(), broken.by_ref())?;
-  Ok(())
+  crate::uncaught::react(w.ctx, promise, resume, &held)
 }
 
-fn resume<'js>(call: &Call<'_, 'js>, kept: bool) -> Result<rquickjs::Value<'js>> {
-  let web = web(call.ctx())?;
-  let w = W {
-    ctx: call.ctx(),
-    s: &web,
-  };
-  let value = call.arg_ref(0).to_own();
+fn resume(ctx: &Ctx<'_>, kept: bool, value: Ref<'_, '_>, held: &[Ref<'_, '_>]) -> Result<()> {
+  let web = web(ctx)?;
+  let w = W { ctx, s: &web };
+  let value = w.own(value);
   let settled = if kept { Ok(value) } else { Err(value) };
-  go_on(w, step_of(call.held_ref(1)), call.held_ref(0), settled)?;
-  call.undefined()
+  go_on(w, step_of(held[1]), held[0], settled)
 }
 
 /// `promise.then(() => undefined)`

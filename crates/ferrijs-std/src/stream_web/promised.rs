@@ -23,14 +23,12 @@ pub(super) enum Phase {
 pub(super) struct Promised {
   phase: Cell<Phase>,
   promise: Slot,
-  keep: Slot,
-  fail: Slot,
   reason: Slot,
 }
 
 impl Promised {
   pub fn each(&self, visit: &mut dyn FnMut(qjs::JSValue)) {
-    for slot in [&self.promise, &self.keep, &self.fail, &self.reason] {
+    for slot in [&self.promise, &self.reason] {
       visit(slot.raw());
     }
   }
@@ -43,12 +41,7 @@ impl Promised {
     let engine = w.engine();
     if self.promise.is_empty() {
       let promise = match self.phase.get() {
-        Phase::Open => {
-          let (promise, keep, fail) = engine.promise()?;
-          self.keep.put(keep);
-          self.fail.put(fail);
-          promise
-        },
+        Phase::Open => engine.pending()?,
         Phase::Kept => w.kept()?,
         Phase::Broken => w.broken(self.reason.get(engine).by_ref())?,
       };
@@ -62,9 +55,7 @@ impl Promised {
   pub fn keep(&self, w: W<'_, '_>) -> Result<()> {
     if self.is_open() {
       self.phase.set(Phase::Kept);
-      self.fail.clear(w.engine());
-      let keep = self.keep.take(w.engine());
-      w.settle(keep.by_ref(), w.undefined().by_ref())?;
+      self.tell(w, true, w.undefined().by_ref());
     }
     Ok(())
   }
@@ -72,18 +63,22 @@ impl Promised {
   pub fn fail(&self, w: W<'_, '_>, reason: Ref<'_, '_>) -> Result<()> {
     if self.is_open() {
       self.phase.set(Phase::Broken);
-      self.keep.clear(w.engine());
       self.reason.put(w.own(reason));
-      let fail = self.fail.take(w.engine());
-      w.settle(fail.by_ref(), reason)?;
+      self.tell(w, false, reason);
     }
     Ok(())
+  }
+
+  fn tell(&self, w: W<'_, '_>, kept: bool, value: Ref<'_, '_>) {
+    if !self.promise.is_empty() {
+      self.promise.get(w.engine()).by_ref().settle(kept, value);
+    }
   }
 
   /// Put another promise in its place.
   pub fn renew(&self, w: W<'_, '_>, phase: Phase) {
     self.phase.set(phase);
-    for slot in [&self.promise, &self.keep, &self.fail, &self.reason] {
+    for slot in [&self.promise, &self.reason] {
       slot.clear(w.engine());
     }
   }
@@ -97,19 +92,16 @@ impl Promised {
   }
 }
 
-/// A promise a script was given, by the functions that settle it.
+/// A promise a script was given, until it is settled and after.
 #[derive(Default)]
 pub(super) struct Deferred {
   promise: Slot,
-  keep: Slot,
-  fail: Slot,
+  is_settled: Cell<bool>,
 }
 
 impl Deferred {
   pub fn each(&self, visit: &mut dyn FnMut(qjs::JSValue)) {
-    for slot in [&self.promise, &self.keep, &self.fail] {
-      visit(slot.raw());
-    }
+    visit(self.promise.raw());
   }
 
   pub fn is_there(&self) -> bool {
@@ -119,27 +111,29 @@ impl Deferred {
   /// Make the promise, or answer with the one that was made.
   pub fn make<'a>(&self, w: W<'a, '_>) -> Result<Own<'a>> {
     if self.promise.is_empty() {
-      let (promise, keep, fail) = w.engine().promise()?;
-      self.promise.put(promise);
-      self.keep.put(keep);
-      self.fail.put(fail);
+      self.promise.put(w.engine().pending()?);
+      self.is_settled.set(false);
     }
     Ok(self.promise.get(w.engine()))
   }
 
   pub fn keep(&self, w: W<'_, '_>, value: Ref<'_, '_>) -> Result<()> {
-    self.fail.clear(w.engine());
-    w.settle(self.keep.take(w.engine()).by_ref(), value)
+    self.settle(w, true, value);
+    Ok(())
   }
 
   pub fn fail(&self, w: W<'_, '_>, reason: Ref<'_, '_>) -> Result<()> {
-    self.keep.clear(w.engine());
-    w.settle(self.fail.take(w.engine()).by_ref(), reason)
+    self.settle(w, false, reason);
+    Ok(())
+  }
+
+  fn settle(&self, w: W<'_, '_>, kept: bool, value: Ref<'_, '_>) {
+    if self.is_there() && !self.is_settled.replace(true) {
+      self.promise.get(w.engine()).by_ref().settle(kept, value);
+    }
   }
 
   pub fn clear(&self, w: W<'_, '_>) {
-    for slot in [&self.promise, &self.keep, &self.fail] {
-      slot.clear(w.engine());
-    }
+    self.promise.clear(w.engine());
   }
 }

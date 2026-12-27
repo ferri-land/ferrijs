@@ -48,30 +48,27 @@ pub(super) enum Algorithm {
 
 /// Who is to know that a chunk was written.
 pub(super) enum Write {
-  /// The functions of the promise a script was given.
-  Promise(qjs::JSValue, qjs::JSValue),
+  /// The promise a script was given.
+  Promise(qjs::JSValue),
   Pipe(qjs::JSValue),
 }
 
 impl Write {
   fn each(&self, visit: &mut dyn FnMut(qjs::JSValue)) {
     match self {
-      Self::Promise(keep, fail) => {
-        visit(*keep);
-        visit(*fail);
-      },
-      Self::Pipe(on) => visit(*on),
+      Self::Promise(own) | Self::Pipe(own) => visit(*own),
     }
   }
 
   fn settle(self, w: W<'_, '_>, failed: Option<Ref<'_, '_>>) -> Result<()> {
     match self {
-      Self::Promise(keep, fail) => {
-        let (keep, fail) = (w.engine().plain(keep), w.engine().plain(fail));
+      Self::Promise(promise) => {
+        let promise = w.engine().plain(promise);
         match failed {
-          Some(reason) => w.settle(fail.by_ref(), reason),
-          None => w.settle(keep.by_ref(), w.undefined().by_ref()),
+          Some(reason) => promise.by_ref().settle(false, reason),
+          None => promise.by_ref().settle(true, w.undefined().by_ref()),
         }
+        Ok(())
       },
       Self::Pipe(on) => pipe::written(w, w.engine().plain(on).by_ref()),
     }

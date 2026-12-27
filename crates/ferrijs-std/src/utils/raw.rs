@@ -269,7 +269,13 @@ impl<'c> Engine<'c> {
     self.own(unsafe { qjs::JS_NewSettledPromise(self.ctx, !kept, value.value) })
   }
 
-  /// A promise, and the functions that keep and break it.
+  /// A promise that is settled with [`Ref::settle`].
+  pub fn pending(self) -> Result<Own<'c>> {
+    // SAFETY: a live context.
+    self.own(unsafe { qjs::JS_NewPendingPromise(self.ctx) })
+  }
+
+  /// A promise, and the functions that keep and break it, for a script to have.
   pub fn promise(self) -> Result<(Own<'c>, Own<'c>, Own<'c>)> {
     let mut settle = [qjs::JS_UNDEFINED; 2];
     // SAFETY: a live context, and room for the two functions it answers with.
@@ -704,6 +710,12 @@ impl<'a, 'c> Ref<'a, 'c> {
     self
       .engine
       .own(unsafe { qjs::JS_PromiseThen(self.engine.ctx, self.value, kept.value, broken.value) })
+  }
+
+  /// Keep or break a promise made with [`Engine::pending`], which is done once.
+  pub fn settle(self, kept: bool, value: Ref<'_, '_>) {
+    // SAFETY: a live context and two values of it.
+    unsafe { qjs::JS_SettlePromise(self.engine.ctx, self.value, !kept, value.value) }
   }
 
   /// Where a promise stands: `None` while it is open, then what it came to.

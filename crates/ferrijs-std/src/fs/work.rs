@@ -13,6 +13,7 @@ use rquickjs::{Ctx, Function, IntoJs as _, Result, Value};
 use super::args::Given;
 use crate::node::{check, coded, system_error};
 use crate::utils::native::{Call, caught};
+use crate::utils::pending::Pending;
 
 /// Why something failed.
 pub(super) enum Failure {
@@ -239,25 +240,18 @@ pub(super) fn promised_as<'js>(
   work: Result<Work<'js>>,
   answer: impl FnOnce(&Ctx<'js>, Vec<Value<'js>>) -> Result<Value<'js>> + 'js,
 ) -> Result<Value<'js>> {
-  let (promise, keep, fail) = rquickjs::Promise::new(ctx)?;
+  let (promise, pending) = Pending::new(ctx)?;
   match work {
-    Err(error) => fail.call::<_, ()>((caught(ctx, error)?,))?,
+    Err(error) => pending.fail(caught(ctx, error)?),
     Ok(work) => {
       let running = work.elsewhere(ctx.clone());
       let ctx = ctx.clone();
       crate::background::start(&ctx.clone(), async move {
-        let done = running.await.and_then(|values| answer(&ctx, values));
-        let told = match done {
-          Ok(value) => keep.call::<_, ()>((value,)),
-          Err(error) => caught(&ctx, error).and_then(|error| fail.call::<_, ()>((error,))),
-        };
-        if let Err(error) = told {
-          crate::uncaught::report_error(&ctx, &error);
-        }
+        pending.settle(running.await.and_then(|values| answer(&ctx, values)));
       });
     },
   }
-  Ok(promise.into_value())
+  Ok(promise)
 }
 
 /// The form with a callback, the last of the arguments.

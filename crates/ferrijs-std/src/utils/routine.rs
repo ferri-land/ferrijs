@@ -18,7 +18,8 @@ use std::task::{Context, Poll, Waker};
 
 use rquickjs::{Class, Ctx, JsLifetime, Result, Value};
 
-use super::native::{caught, native_raw};
+use super::native::caught;
+use super::pending::Pending;
 use super::raw::{Engine, Ref};
 
 type Block<'js> = Pin<Box<dyn Future<Output = ()> + 'js>>;
@@ -90,18 +91,9 @@ fn resume(ctx: &Ctx<'_>, id: u32) {
 
 /// A promise for what a block comes to.
 pub fn promise<'js>(ctx: &Ctx<'js>, block: impl Future<Output = Result<Value<'js>>> + 'js) -> Result<Value<'js>> {
-  let (promise, resolve, reject) = rquickjs::Promise::new(ctx)?;
-  let settled = ctx.clone();
-  start(ctx, async move {
-    let told = match block.await {
-      Ok(value) => resolve.call::<_, ()>((value,)),
-      Err(error) => caught(&settled, error).and_then(|error| reject.call::<_, ()>((error,))),
-    };
-    if let Err(error) = told {
-      crate::uncaught::report_error(&settled, &error);
-    }
-  });
-  Ok(promise.into_value())
+  let (promise, pending) = Pending::new(ctx)?;
+  start(ctx, async move { pending.settle(block.await) });
+  Ok(promise)
 }
 
 /// What a promise came to, once it has.
@@ -162,25 +154,21 @@ fn listen<'js>(ctx: &Ctx<'js>, value: &Value<'js>, outcome: &Outcome<'js>) -> Re
   let id = waits.next.get();
   waits.next.set(id.wrapping_add(1));
   waits.open.borrow_mut().insert(id, Rc::clone(outcome));
-  let routine = engine.number(routines(ctx).current.get().into());
-  let id = engine.number(id.into());
+  let routine = engine.int(routines(ctx).current.get().cast_signed());
+  let id = engine.int(id.cast_signed());
   let held = [id.by_ref(), routine.by_ref()];
-  let kept = native_raw(engine, c"", 1, &held, |call| tell(&call, true))?;
-  let broken = native_raw(engine, c"", 1, &held, |call| tell(&call, false))?;
-  promise.by_ref().then(kept.by_ref(), broken.by_ref())?;
-  Ok(())
+  crate::uncaught::react(ctx, promise.by_ref(), tell, &held)
 }
 
-fn tell<'js>(call: &super::native::Call<'_, 'js>, kept: bool) -> Result<Value<'js>> {
-  let ctx = call.ctx();
-  let (id, routine): (u32, u32) = (call.held_as(0)?, call.held_as(1)?);
+fn tell(ctx: &Ctx<'_>, kept: bool, value: Ref<'_, '_>, held: &[Ref<'_, '_>]) -> Result<()> {
+  let (id, routine) = (held[0].int().cast_unsigned(), held[1].int().cast_unsigned());
   let outcome = waits(ctx).open.borrow_mut().remove(&id);
   if let Some(outcome) = outcome {
-    let value = call.arg(0);
+    let value = value.to_value(ctx);
     *outcome.borrow_mut() = Some(if kept { Ok(value) } else { Err(value) });
     resume(ctx, routine);
   }
-  call.undefined()
+  Ok(())
 }
 
 /// Something one block waits for and another part sets off.
@@ -239,8 +227,7 @@ enum Asked<'js> {
 
 struct Request<'js> {
   asked: Asked<'js>,
-  resolve: rquickjs::Function<'js>,
-  reject: rquickjs::Function<'js>,
+  pending: Pending<'js>,
 }
 
 struct Generating<'js> {
@@ -266,10 +253,7 @@ impl<'js> Yield<'js> {
   fn answer(&self, ctx: &Ctx<'js>, value: Value<'js>, done: bool) {
     let request = self.0.requests.borrow_mut().pop_front();
     if let Some(request) = request {
-      let told = step(ctx, value, done).and_then(|step| request.resolve.call::<_, ()>((step,)));
-      if let Err(error) = told {
-        crate::uncaught::report_error(ctx, &error);
-      }
+      request.pending.settle(step(ctx, value, done));
     }
   }
 
@@ -295,13 +279,10 @@ impl<'js> Yield<'js> {
         return;
       };
       let nothing = Value::new_undefined(ctx.clone());
-      let told = match (request.asked, failed.take()) {
-        (Asked::Next, Some(error)) | (Asked::Throw(error), _) => request.reject.call::<_, ()>((error,)),
-        (Asked::Return(value), _) => step(ctx, value, true).and_then(|step| request.resolve.call::<_, ()>((step,))),
-        (Asked::Next, None) => step(ctx, nothing, true).and_then(|step| request.resolve.call::<_, ()>((step,))),
-      };
-      if let Err(error) = told {
-        crate::uncaught::report_error(ctx, &error);
+      match (request.asked, failed.take()) {
+        (Asked::Next, Some(error)) | (Asked::Throw(error), _) => request.pending.fail(error),
+        (Asked::Return(value), _) => request.pending.settle(step(ctx, value, true)),
+        (Asked::Next, None) => request.pending.settle(step(ctx, nothing, true)),
       }
     }
   }
@@ -383,16 +364,12 @@ fn request<'js>(call: &super::native::Call<'_, 'js>, asked: Asked<'js>) -> Resul
   let ctx = call.ctx();
   let generator: Class<'js, Generator<'js>> = call.held_as(0)?;
   let inside = generator.borrow().inside.clone();
-  let (promise, resolve, reject) = rquickjs::Promise::new(ctx)?;
-  inside
-    .0
-    .requests
-    .borrow_mut()
-    .push_back(Request { asked, resolve, reject });
+  let (promise, pending) = Pending::new(ctx)?;
+  inside.0.requests.borrow_mut().push_back(Request { asked, pending });
   if inside.0.over.get() {
     inside.end(ctx, None);
   } else {
     inside.0.bell.ring_now(ctx);
   }
-  Ok(promise.into_value())
+  Ok(promise)
 }

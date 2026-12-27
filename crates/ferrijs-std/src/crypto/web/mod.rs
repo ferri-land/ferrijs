@@ -27,6 +27,7 @@ use crate::exceptions::DOMException;
 use crate::node::render::text_of;
 use crate::node::{check, coded};
 use crate::utils::native::{Call, Native, caught, getter, methods, native};
+use crate::utils::pending::Pending;
 use crate::utils::raw::Ref;
 
 #[rquickjs::class]
@@ -146,21 +147,15 @@ fn promised<'js>(call: &Call<'_, 'js>, work: Result<Work<'js>>) -> Result<Value<
     Ok(Work::Over(value)) => Ok(value),
     Ok(Work::Here(run, finish)) => finished(ctx, run(), finish),
     Ok(Work::Aside(run, finish)) => {
-      let (promise, keep, fail) = rquickjs::Promise::new(ctx)?;
+      let (promise, pending) = Pending::new(ctx)?;
       let running = tokio::task::spawn_blocking(run);
       let ctx = ctx.clone();
       crate::background::start(&ctx.clone(), async move {
         let done = running.await.unwrap_or(Err(FAILED));
         crate::background::turn(&ctx).await;
-        let told = match finished(&ctx, done, finish) {
-          Ok(value) => keep.call::<_, ()>((value,)),
-          Err(error) => caught(&ctx, error).and_then(|error| fail.call::<_, ()>((error,))),
-        };
-        if let Err(error) = told {
-          crate::uncaught::report_error(&ctx, &error);
-        }
+        pending.settle(finished(&ctx, done, finish));
       });
-      return Ok(promise.into_value());
+      return Ok(promise);
     },
     Err(error) => Err(error),
   };

@@ -28,6 +28,7 @@ pub mod loose;
 /// For the crates beside this one, which make functions of their own.
 #[doc(hidden)]
 pub mod native;
+pub mod pending;
 #[doc(hidden)]
 pub mod raw;
 pub(crate) mod routine;

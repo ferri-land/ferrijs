@@ -109,8 +109,8 @@ fn write<'a>(w: W<'a, '_>, writer: &Writer<'_>, chunk: Ref<'_, '_>) -> Result<Ow
     Status::Writable if stream.is_closing() => return Err(w.invalid_state("WritableStream is closed")),
     Status::Writable => {},
   }
-  let (promise, keep, fail) = w.engine().promise()?;
-  let asked = Write::Promise(keep.into_raw(), fail.into_raw());
+  let promise = w.engine().pending()?;
+  let asked = Write::Promise(promise.by_ref().to_own().into_raw());
   writable::write(w, &stream, chunk, size, asked)?;
   Ok(promise)
 }
