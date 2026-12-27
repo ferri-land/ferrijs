@@ -36,6 +36,7 @@ use tracing::Instrument;
 
 use crate::error::{ScriptError, ScriptErrorKind};
 use crate::limits::TimeoutState;
+use crate::uncaught::Watch;
 
 pub const DEFAULT_VM_CAPACITY: usize = 1024;
 
@@ -52,6 +53,38 @@ type InlineJob = Box<
 pub(crate) enum VmMessage {
   Inline(InlineJob),
   Spawn(VmJob),
+  Idle(Waiting),
+}
+
+/// A run that ends once the realm has nothing left to do.
+pub(crate) struct Waiting {
+  watch: Arc<Watch>,
+  /// Told whether the realm came to that, or was halted.
+  tell: tokio::sync::oneshot::Sender<bool>,
+}
+
+/// Whether the realm waits for anything: a job, a future it spawned, an addon.
+pub(crate) fn is_busy(ctx: &Ctx<'_>) -> bool {
+  #[cfg(feature = "napi")]
+  if ferrijs_napi::keeps_busy(ctx) {
+    return true;
+  }
+  ctx.has_pending_work()
+}
+
+/// Tell the runs that wait what they wait for. The loop asks once per pass, and its last pass
+/// in a turn is one in which nothing else moved.
+fn tell_idle(ctx: &Ctx<'_>, waiting: &mut Vec<Waiting>, turns: &TimeoutState) {
+  if waiting.is_empty() {
+    return;
+  }
+  let is_idle = !is_busy(ctx);
+  let is_halted = turns.timed_out.load(Ordering::Relaxed) || turns.expired();
+  for one in waiting.extract_if(.., |one| {
+    is_idle || is_halted || one.watch.failed() || one.tell.is_closed()
+  }) {
+    let _ = one.tell.send(is_idle || one.watch.failed());
+  }
 }
 
 /// Cloneable submission handle to a session's VM event loop.
@@ -122,8 +155,16 @@ impl VmHandle {
   pub(crate) fn submit_unadmitted(&self, job: VmJob) -> Result<(), VmJob> {
     self.tx.send(VmMessage::Spawn(job)).map_err(|error| match error.0 {
       VmMessage::Spawn(job) => job,
-      VmMessage::Inline(_) => unreachable!(),
+      VmMessage::Inline(_) | VmMessage::Idle(_) => unreachable!(),
     })
+  }
+
+  /// Wait until the realm has nothing left to do, `watch` has an error, or the loop has ended.
+  /// `false` when it was halted first.
+  pub(crate) async fn idle(&self, watch: Arc<Watch>) -> bool {
+    let (tell, told) = tokio::sync::oneshot::channel();
+    let _ = self.tx.send(VmMessage::Idle(Waiting { watch, tell }));
+    self.answer(told).await.unwrap_or(true)
   }
 
   /// Whether the loop has ended, after which the realm's engine may be
@@ -393,6 +434,7 @@ pub(crate) async fn drive_vm_loop(
     let failed = ferrijs_std::uncaught::failed_job(&ctx);
     let mut failure = None;
     let mut lost = None;
+    let mut waiting = Vec::new();
     loop {
       tokio::select! {
         // Polled in order rather than from a random start: the order
@@ -417,6 +459,7 @@ pub(crate) async fn drive_vm_loop(
                   }
                 },
                 VmMessage::Spawn(job) => ctx.spawn(job(ctx.clone())),
+                VmMessage::Idle(one) => waiting.push(one),
               }
               cur = rx.try_recv().ok();
             }
@@ -439,6 +482,7 @@ pub(crate) async fn drive_vm_loop(
               return Poll::Ready(());
             }
           }
+          tell_idle(&ctx, &mut waiting, &turns);
           std::pin::Pin::new(&mut shutdown_rx).poll(cx).map(|_| ())
         }) => break,
       }

@@ -851,7 +851,7 @@ impl Drop for RunGuard<'_> {
       // A dropped Rust future does not revoke JS continuations already
       // scheduled by the body. They must never resume an abandoned run.
       self.runtime.poisoned.store(true, Ordering::Relaxed);
-      self.runtime.timeout.cancelled.store(true, Ordering::Relaxed);
+      self.runtime.timeout.cancel();
       self.settle();
     }
   }
@@ -1583,7 +1583,8 @@ impl Runtime {
       None => Ok(fut.await),
     };
     drop(parked_lease);
-    let raced = if options.until_idle && matches!(raced, Ok(Ok(Ok(_)))) && !self.idle().await {
+    let raced = if options.until_idle && matches!(raced, Ok(Ok(Ok(_)))) && !Box::pin(self.idle(timeout, started)).await
+    {
       Err(timeout.unwrap_or_default())
     } else {
       raced
@@ -1673,7 +1674,7 @@ impl Runtime {
     if is_halted {
       // What the script still waits for must not wake it.
       self.poisoned.store(true, Ordering::Relaxed);
-      self.timeout.cancelled.store(true, Ordering::Relaxed);
+      self.timeout.cancel();
     }
     let duration_ms = elapsed_ms(started);
     let limit_ms = timeout.map_or(duration_ms, |limit| limit.as_millis().try_into().unwrap_or(u64::MAX));
@@ -1691,46 +1692,27 @@ impl Runtime {
 
   /// Whether nothing in the realm is pending: no timer, no request, no queued job.
   pub async fn is_idle(&self) -> bool {
-    match &self.engine {
-      Some(engine) => !engine.is_job_pending().await && !self.addons_busy().await,
-      None => true,
-    }
+    let asked = self.vm.with_sync(|ctx| !crate::vm::is_busy(ctx)).await;
+    asked.unwrap_or_else(|_| self.vm.is_closed())
   }
 
   /// Wait until nothing in the realm is pending, or something was thrown that
-  /// nothing caught. `false` when the deadline came first: a callback that is
-  /// over at once never gives the engine cause to look at the clock.
-  ///
-  /// The engine tells whether anything is, not when it stops being so, hence
-  /// the polling. It starts short, since a script seldom leaves much behind.
-  async fn idle(&self) -> bool {
-    let Some(engine) = &self.engine else {
-      return true;
-    };
-    let mut pause = Duration::from_micros(100);
-    while !self.uncaught.failed() && !self.vm.is_closed() && (engine.is_job_pending().await || self.addons_busy().await)
-    {
-      if self.timeout.expired() || self.timeout.timed_out.load(Ordering::Relaxed) {
-        return false;
+  /// nothing caught. `false` when the budget ran out or the realm was halted first.
+  async fn idle(&self, limit: Option<Duration>, started: Instant) -> bool {
+    let idle = async {
+      tokio::select! {
+        biased;
+        is_idle = self.vm.idle(Arc::clone(&self.uncaught)) => is_idle,
+        () = self.timeout.cancelled() => false,
       }
-      tokio::time::sleep(pause).await;
-      pause = (pause * 2).min(Duration::from_millis(8));
-    }
-    true
-  }
-
-  #[cfg(feature = "napi")]
-  async fn addons_busy(&self) -> bool {
-    self.config.napi
-      && vm_with!(self.vm => |ctx| { ferrijs_napi::keeps_busy(&ctx) })
+    };
+    match limit.filter(|limit| started.checked_add(*limit).is_some()) {
+      Some(limit) => Budget::starting_at(self.timeout.clock(), limit, started)
+        .run(idle)
         .await
-        .unwrap_or(false)
-  }
-
-  #[cfg(not(feature = "napi"))]
-  #[allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)] // The same call either way.
-  async fn addons_busy(&self) -> bool {
-    false
+        .unwrap_or(false),
+      None => idle.await,
+    }
   }
 
   /// Build the `Run` from an outcome, applying the poison rule.

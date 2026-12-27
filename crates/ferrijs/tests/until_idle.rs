@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use ferrijs::{Permissions, Run, RunOptions, Runtime};
+use ferrijs::{Permissions, Run, RunOptions, Runtime, VmCluster};
 use serde_json::json;
 
 async fn run(source: &str) -> Run<serde_json::Value> {
@@ -106,4 +106,38 @@ async fn promised_timers_tick_and_abort() {
       true
     ])
   );
+}
+
+/// The engine of such a realm stays on the cluster's thread.
+#[tokio::test]
+async fn a_realm_of_a_cluster_is_waited_for() {
+  let cluster = VmCluster::new(1).expect("cluster");
+  let rt = cluster.spawn(Runtime::builder()).await.expect("realm");
+  let source = "setTimeout(() => console.log('late'), 20); return 1";
+  let run = rt.eval_script(source, &[], RunOptions::default().until_idle()).await;
+  assert_eq!(printed(&run), ["late"]);
+  assert!(rt.is_idle().await);
+  let run = rt
+    .eval_script("setTimeout(() => {}, 60000)", &[], RunOptions::default())
+    .await;
+  assert!(run.result.is_ok());
+  assert!(!rt.is_idle().await);
+}
+
+#[tokio::test]
+async fn a_run_that_is_given_up_ends_the_wait_of_another() {
+  let rt = Runtime::builder().build().await.expect("realm");
+  let waits = rt.eval_script("setTimeout(() => {}, 60000)", &[], RunOptions::default().until_idle());
+  let given_up = async {
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let never = rt.eval_script("await new Promise(() => {})", &[], RunOptions::default());
+    let _ = tokio::time::timeout(Duration::from_millis(20), never).await;
+  };
+  let (run, ()) = tokio::time::timeout(
+    Duration::from_secs(5),
+    Box::pin(async { tokio::join!(waits, given_up) }),
+  )
+  .await
+  .expect("the wait ends");
+  assert!(run.result.is_err());
 }

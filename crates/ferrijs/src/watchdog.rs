@@ -4,10 +4,9 @@
 //! function is one, however long it takes. A script that sorts a large array over and
 //! over is past its deadline for minutes before that. One thread for the whole process
 //! looks from outside: where the interpreter has been inside one turn of its loop since
-//! before the deadline, it takes the realm's stack away. The next call then fails at
-//! once instead of running, whichever it is, so the engine soon comes to its ten
-//! thousand steps. The one call under way is not cut short; what memory a realm may have
-//! bounds it.
+//! before the deadline, it asks the engine to halt. The next call then fails instead of
+//! running, whichever it is, and no script catches that. The one call under way is not cut
+//! short; what memory a realm may have bounds it.
 //!
 //! The thread sleeps while no realm runs a script, so an idle process pays nothing.
 
@@ -137,10 +136,9 @@ fn look() -> bool {
     // The interrupt handler had its chance: twice, so that it was a whole tick.
     if realm.late == 2 && realm.state.inside() == Some(turn) {
       realm.state.cut();
-      // SAFETY: the runtime is alive while it is in the list, which is locked. This
-      // stores two numbers, which the realm's thread only compares with; whether it
-      // sees the old or the new one at any moment makes no difference.
-      unsafe { qjs::JS_SetMaxStackSize(realm.runtime.0, 1) };
+      // SAFETY: the runtime is alive while it is in the list, which is locked, and this may
+      // be called from any thread.
+      unsafe { qjs::JS_RequestHalt(realm.runtime.0) };
     }
   }
   is_busy

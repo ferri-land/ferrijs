@@ -171,7 +171,7 @@ impl Running for Stop {
   fn stop(&self) {
     self.asked.store(true, Ordering::SeqCst);
     if let Some(deadline) = self.deadline.get() {
-      deadline.0.cancelled.store(true, Ordering::SeqCst);
+      deadline.0.cancel();
     }
     self.told.notify_one();
   }

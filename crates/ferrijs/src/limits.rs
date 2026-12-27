@@ -115,9 +115,7 @@ pub struct RunOptions {
   /// body has answered, as Node ends a program: timers fire and promises
   /// nobody awaited settle first, within the same budget. An `unref`'d timer
   /// is not waited for. What another run of the realm is doing is, so this is
-  /// for a realm with one run at a time. A realm of a
-  /// [`VmCluster`](crate::VmCluster), whose engine stays on the cluster's thread,
-  /// ignores it.
+  /// for a realm with one run at a time.
   pub until_idle: bool,
   /// Stops the run from outside. See [`Cancel`](crate::Cancel).
   pub cancel: Option<crate::Cancel>,
@@ -359,7 +357,9 @@ pub(crate) struct TimeoutState {
   seen_at_ms: AtomicU64,
   /// What one turn may take when no run is in progress.
   turn_limit_ms: u64,
-  pub cancelled: AtomicBool,
+  cancelled: AtomicBool,
+  /// Tells who waits for the realm that it was cancelled.
+  cancelling: tokio::sync::Notify,
   cpu: Cpu,
   clock: Arc<dyn PauseClock>,
   /// [`PauseClock::never_parks`], read once: it cannot change, and the
@@ -467,6 +467,7 @@ impl TimeoutState {
         u64::try_from(limit.as_millis()).unwrap_or(Self::DISARMED)
       }),
       cancelled: AtomicBool::new(false),
+      cancelling: tokio::sync::Notify::new(),
       cpu: Cpu::new(),
       never_parks: clock.never_parks(),
       clock,
@@ -637,6 +638,21 @@ impl TimeoutState {
   /// Whether nothing runs any more, as opposed to having been halted once.
   pub fn is_stopped(&self) -> bool {
     self.stops.load(Ordering::Relaxed)
+  }
+
+  /// Halt whatever runs, now and later.
+  pub fn cancel(&self) {
+    self.cancelled.store(true, Ordering::SeqCst);
+    self.cancelling.notify_waiters();
+  }
+
+  /// Until [`Self::cancel`] is called, or at once if it was.
+  pub async fn cancelled(&self) {
+    let mut told = std::pin::pin!(self.cancelling.notified());
+    told.as_mut().enable();
+    if !self.cancelled.load(Ordering::SeqCst) {
+      told.await;
+    }
   }
 
   fn resume(&self) -> bool {
