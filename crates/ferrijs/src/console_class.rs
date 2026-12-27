@@ -287,11 +287,11 @@ fn inspect_options<'js>(
 fn make<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
   let ctx = call.ctx();
   let prototype: Object<'js> = call.held_as(0)?;
-  if !call.is_new()? {
+  if !call.is_new() {
     let class: rquickjs::function::Constructor<'js> = prototype.get("constructor")?;
     return class.construct((call.arg(0), call.arg(1), call.arg(2)));
   }
-  let Some(made) = call.made(&prototype)? else {
+  let Some(made) = call.made()? else {
     return call.undefined();
   };
   let options = call.arg(0);

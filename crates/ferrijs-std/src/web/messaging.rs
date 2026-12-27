@@ -697,11 +697,11 @@ fn handlers<'js>(prototype: &Object<'js>, kinds: &[&'static str]) -> Result<()> 
 
 fn make_channel<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
   let ctx = call.ctx();
-  if !call.is_new()? {
+  if !call.is_new() {
     let message = "Class constructor MessageChannel cannot be invoked without `new`";
     return Err(coded(ctx, "TypeError", "ERR_CONSTRUCT_CALL_REQUIRED", message));
   }
-  let Some(made) = call.made(&call.held_as(0)?)? else {
+  let Some(made) = call.made()? else {
     return call.undefined();
   };
   let (one, other) = End::pair(&post::family(ctx));

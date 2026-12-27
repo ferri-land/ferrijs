@@ -40,7 +40,7 @@ fn make<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
   let ctx = call.ctx();
   let prototype: Object<'js> = call.held_as(0)?;
   let asked = call.this();
-  let Some(made) = call.made(&prototype)? else {
+  let Some(made) = call.made()? else {
     return Err(rquickjs::Exception::throw_type(
       ctx,
       "Class constructor EventEmitterAsyncResource cannot be invoked without 'new'",

@@ -5,7 +5,7 @@
 //! engine keeps the values, with the function, and follows them like any
 //! others.
 
-use std::cell::Cell;
+use std::ffi::{c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::NonNull;
 
@@ -19,17 +19,11 @@ use rquickjs::{Class, Ctx, FromJs, Function, IntoJs, Object, Result, Value, qjs}
 pub struct Call<'a, 'js> {
   ctx: Ctx<'js>,
   this: qjs::JSValue,
+  is_new: bool,
   args: &'a [qjs::JSValue],
   /// The function's own storage, which [`Call::hold`] writes to.
   held: *mut qjs::JSValue,
   held_count: usize,
-}
-
-thread_local! {
-  /// Where to put the storage of the next function that is entered, which then
-  /// does nothing else. It is how one comes to hold itself.
-  static PROBE: Cell<Option<*mut qjs::JSValue>> = const { Cell::new(None) };
-  static PROBING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Arguments that are passed on.
@@ -150,6 +144,7 @@ impl<'js> Call<'_, 'js> {
     Call {
       ctx: self.ctx.clone(),
       this: self.this,
+      is_new: self.is_new,
       args: self.args.get(skip..).unwrap_or_default(),
       held: self.held,
       held_count: self.held_count,
@@ -220,10 +215,7 @@ impl<'js> Call<'_, 'js> {
   /// base makes the object. It takes `new`.
   #[allow(unsafe_code)]
   pub fn construct(&self, base: &Value<'js>, name: &str) -> Result<Object<'js>> {
-    if !self.this_ref().is_function() {
-      let message = format!("Class constructor {name} cannot be invoked without 'new'");
-      return Err(rquickjs::Exception::throw_type(&self.ctx, &message));
-    }
+    self.needs_new(name)?;
     let count = i32::try_from(self.args.len()).unwrap_or(i32::MAX);
     // SAFETY: under `new` the engine passes the class asked for as `this`. The
     // call borrows all it is given.
@@ -239,21 +231,15 @@ impl<'js> Call<'_, 'js> {
     made.get()
   }
 
-  /// Whether a [`class`] was called with `new`, and not as the method of a function
-  /// that it is a property of.
-  pub fn is_new(&self) -> Result<bool> {
-    let this = self.this();
-    let Some(asked) = this.as_function() else {
-      return Ok(false);
-    };
-    let asked: Value<'js> = asked.get(PredefinedAtom::Prototype)?;
-    let asked = Ref::of(&asked);
-    Ok(asked.is_same(self.held_ref(0)) || asked.inherits(self.held_ref(0))?)
+  /// Whether it was called with `new`.
+  #[must_use]
+  pub const fn is_new(&self) -> bool {
+    self.is_new
   }
 
   /// Refuse a call of a [`class`] without `new`.
   pub fn needs_new(&self, name: &str) -> Result<()> {
-    if self.is_new()? {
+    if self.is_new {
       return Ok(());
     }
     let message = format!("Class constructor {name} cannot be invoked without 'new'");
@@ -263,10 +249,9 @@ impl<'js> Call<'_, 'js> {
   /// What a [`class`] of `C`'s prototype answers `new` with, whichever class of its line
   /// that was for.
   pub fn instance<C: JsClass<'js>>(&self, name: &str, value: C) -> Result<Value<'js>> {
+    self.needs_new(name)?;
     let this = self.this();
-    let Some(asked) = this.as_function() else {
-      return self.needs_new(name).and_then(|()| self.undefined());
-    };
+    let asked = this.as_function().ok_or(rquickjs::Error::Unknown)?;
     let made = Class::instance(self.ctx.clone(), value)?;
     let asked: Value<'js> = asked.get(PredefinedAtom::Prototype)?;
     if !Ref::of(&asked).is_same(self.held_ref(0)) {
@@ -278,27 +263,18 @@ impl<'js> Call<'_, 'js> {
   /// The object a constructor is to fill in: a new one under `new`, whichever
   /// class that was for, and `this` for a caller that brought its own, as
   /// `Base.call(this)` does. `None` when it was called as a plain function.
-  pub fn made(&self, prototype: &Object<'js>) -> Result<Option<Object<'js>>> {
+  pub fn made(&self) -> Result<Option<Object<'js>>> {
     let this = self.this();
     let Some(object) = this.as_object() else {
       return Ok(None);
     };
-    if let Some(class) = this.as_function() {
-      // Under `new` the engine passes the class asked for in the place of
-      // `this`. A function that is only being filled in has no prototype of
-      // this line.
-      let asked: Value<'js> = class.get(PredefinedAtom::Prototype)?;
-      if asked == *prototype.as_value() {
-        let made = self.engine().object(Ref::of(&asked))?.into_value(&self.ctx);
-        return Ok(made.into_object());
+    if self.is_new {
+      let asked: Value<'js> = object.get(PredefinedAtom::Prototype)?;
+      return match asked.as_object() {
+        Some(asked) => Object::new_proto(self.ctx.clone(), Some(asked)),
+        None => Object::new(self.ctx.clone()),
       }
-      let mut line = asked.as_object().cloned();
-      while let Some(one) = line {
-        if one == *prototype {
-          return Object::new_proto(self.ctx.clone(), asked.as_object()).map(Some);
-        }
-        line = one.get_prototype();
-      }
+      .map(Some);
     }
     Ok(Some(object.clone()))
   }
@@ -308,59 +284,60 @@ impl<'js> Call<'_, 'js> {
 unsafe extern "C" fn enter(
   raw: *mut qjs::JSContext,
   this: qjs::JSValue,
-  argc: std::ffi::c_int,
+  argc: c_int,
   argv: *mut qjs::JSValue,
-  held_count: std::ffi::c_int,
-  data: *mut qjs::JSValue,
+  is_new: bool,
+  body: *mut c_void,
+  held_count: c_int,
+  held: *mut qjs::JSValue,
 ) -> qjs::JSValue {
   let Some(live) = NonNull::new(raw) else {
     return qjs::JS_EXCEPTION;
   };
-  // SAFETY: the engine passes a live context, `argc` arguments and the data the
-  // function was made with: the body's address, then `held_count` values.
-  // SAFETY: the values the function was made with follow the body's address.
-  let own = unsafe { data.add(1) };
-  if PROBING.replace(false) {
-    PROBE.set(Some(own));
-    return qjs::JS_UNDEFINED;
-  }
-  let (ctx, body, args) = unsafe {
-    let address = if qjs::JS_VALUE_GET_TAG(*data) == qjs::JS_TAG_INT {
-      f64::from(qjs::JS_VALUE_GET_INT(*data))
-    } else {
-      qjs::JS_VALUE_GET_FLOAT64(*data)
-    };
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // An address, put there whole.
-    let body: Native = std::mem::transmute::<usize, Native>(address as usize);
-    let slice = |start: *mut qjs::JSValue, count: std::ffi::c_int| match usize::try_from(count) {
-      Ok(count) if count > 0 => std::slice::from_raw_parts(start, count),
+  // SAFETY: the engine passes a live context, `argc` arguments, and what the function was
+  // made with, of which the first is a `Native`.
+  let (call, body) = unsafe {
+    let args = match usize::try_from(argc) {
+      Ok(count) if count > 0 => std::slice::from_raw_parts(argv, count),
       _ => &[],
     };
-    (Ctx::from_raw(live), body, slice(argv, argc))
+    let call = Call {
+      ctx: Ctx::from_raw(live),
+      this,
+      is_new,
+      args,
+      held,
+      held_count: usize::try_from(held_count).unwrap_or(0),
+    };
+    (call, std::mem::transmute::<*mut c_void, Native>(body))
   };
-  let call = Call {
-    ctx: ctx.clone(),
-    this,
-    args,
-    held: own,
-    held_count: usize::try_from(held_count).unwrap_or(0),
-  };
-  let answer = catch_unwind(AssertUnwindSafe(|| body(call)))
-    .unwrap_or_else(|_| Err(rquickjs::Exception::throw_internal(&ctx, "a native function panicked")));
-  match answer {
+  match catch_unwind(AssertUnwindSafe(|| body(call))) {
     // SAFETY: one reference for the engine, beside the one dropped here.
-    Ok(value) => unsafe { qjs::JS_DupValue(raw, value.as_raw()) },
-    Err(error) => {
-      if !error.is_exception() {
-        let _ = rquickjs::CaughtError::from_error(&ctx, error).throw(&ctx);
-      }
-      qjs::JS_EXCEPTION
-    },
+    Ok(Ok(value)) => unsafe { qjs::JS_DupValue(raw, value.as_raw()) },
+    // SAFETY: as above.
+    failed => unsafe { fail(live, failed.ok().and_then(Result::err)) },
   }
 }
 
+/// Leave the error pending, or that there was a panic.
+#[cold]
+#[allow(unsafe_code)]
+unsafe fn fail(raw: NonNull<qjs::JSContext>, error: Option<rquickjs::Error>) -> qjs::JSValue {
+  // SAFETY: the caller's context.
+  let ctx = unsafe { Ctx::from_raw(raw) };
+  match error {
+    None => {
+      rquickjs::Exception::throw_internal(&ctx, "a native function panicked");
+    },
+    Some(error) if !error.is_exception() => {
+      let _ = rquickjs::CaughtError::from_error(&ctx, error).throw(&ctx);
+    },
+    Some(_) => {},
+  }
+  qjs::JS_EXCEPTION
+}
+
 /// A function named `name` over `held`.
-#[allow(unsafe_code, clippy::cast_precision_loss)] // No address is past 2^53.
 pub fn native<'js>(
   ctx: &Ctx<'js>,
   name: &str,
@@ -368,38 +345,16 @@ pub fn native<'js>(
   held: &[Value<'js>],
   body: Native,
 ) -> Result<Function<'js>> {
-  let mut data = [qjs::JS_UNDEFINED; MOST_HELD + 1];
-  let count = held.len();
-  assert!(count <= MOST_HELD, "a function that holds too much");
-  let address = Value::new_float(ctx.clone(), body as usize as f64);
-  data[0] = address.as_raw();
-  for (place, value) in data[1..].iter_mut().zip(held) {
+  let mut data = [qjs::JS_UNDEFINED; MOST_HELD];
+  assert!(held.len() <= MOST_HELD, "a function that holds too much");
+  for (place, value) in data.iter_mut().zip(held) {
     *place = value.as_raw();
   }
-  let name = std::ffi::CString::new(name).unwrap_or_default();
-  #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // At most `MOST_HELD`.
-  let count = count as i32;
-  // SAFETY: the engine copies the name and takes references of its own to the
-  // values. A float is no reference to anything.
-  let function = unsafe {
-    Value::from_raw(
-      ctx.clone(),
-      qjs::JS_NewCFunctionData2(
-        ctx.as_raw().as_ptr(),
-        Some(enter),
-        name.as_ptr(),
-        length,
-        count,
-        count + 1,
-        data.as_mut_ptr(),
-      ),
-    )
-  };
-  function.into_function().ok_or(rquickjs::Error::Exception)
+  let made = make(Engine::new(ctx), name.as_bytes(), length, &mut data[..held.len()], body)?;
+  made.into_value(ctx).into_function().ok_or(rquickjs::Error::Exception)
 }
 
 /// [`native`], for borrowed values.
-#[allow(unsafe_code, clippy::cast_precision_loss)] // No address is past 2^53.
 pub fn native_raw<'c>(
   engine: Engine<'c>,
   name: &std::ffi::CStr,
@@ -407,26 +362,30 @@ pub fn native_raw<'c>(
   held: &[Ref<'_, '_>],
   body: Native,
 ) -> Result<Own<'c>> {
-  let mut data = [qjs::JS_UNDEFINED; MOST_HELD + 1];
-  let count = held.len();
-  assert!(count <= MOST_HELD, "a function that holds too much");
-  let address = engine.number(body as usize as f64);
-  data[0] = address.by_ref().raw();
-  for (place, value) in data[1..].iter_mut().zip(held) {
+  let mut data = [qjs::JS_UNDEFINED; MOST_HELD];
+  assert!(held.len() <= MOST_HELD, "a function that holds too much");
+  for (place, value) in data.iter_mut().zip(held) {
     *place = value.raw();
   }
+  make(engine, name.to_bytes(), length, &mut data[..held.len()], body)
+}
+
+#[allow(unsafe_code)]
+fn make<'c>(engine: Engine<'c>, name: &[u8], length: i32, held: &mut [qjs::JSValue], body: Native) -> Result<Own<'c>> {
   #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // At most `MOST_HELD`.
-  let count = count as i32;
-  // SAFETY: as in `native`.
+  let count = held.len() as c_int;
+  // SAFETY: the engine copies the name and takes references of its own to the values,
+  // which are live ones of whoever calls this.
   let function = unsafe {
-    qjs::JS_NewCFunctionData2(
+    qjs::JS_NewNativeFunction(
       engine.raw(),
       Some(enter),
-      name.as_ptr(),
+      body as *mut c_void,
+      name.as_ptr().cast(),
+      name.len() as _,
       length,
       count,
-      count + 1,
-      data.as_mut_ptr(),
+      held.as_mut_ptr(),
     )
   };
   let function = engine.plain(function);
@@ -543,16 +502,15 @@ pub fn knowing_itself<'js>(
   let mut all = held.to_vec();
   all.push(Value::new_undefined(ctx.clone()));
   let function = native(ctx, name, length, &all, body)?;
-  PROBING.set(true);
-  let probed = apply(function.as_value(), &Value::new_undefined(ctx.clone()), &[]);
-  PROBING.set(false);
-  probed?;
-  if let Some(own) = PROBE.take() {
-    // SAFETY: the storage of the function just made, whose last place holds
-    // `undefined`, which nothing need free.
-    unsafe {
-      *own.add(held.len()) = qjs::JS_DupValue(ctx.as_raw().as_ptr(), function.as_raw());
+  let mut count = 0;
+  // SAFETY: the storage of the function just made, whose last place holds `undefined`,
+  // which nothing need free.
+  unsafe {
+    let own = qjs::JS_GetNativeFunctionData(function.as_raw(), &raw mut count);
+    if own.is_null() {
+      return Err(rquickjs::Error::Unknown);
     }
+    *own.add(held.len()) = qjs::JS_DupValue(ctx.as_raw().as_ptr(), function.as_raw());
   }
   Ok(function)
 }
@@ -717,7 +675,7 @@ mod tests {
     context.with(|ctx| {
       let prototype = Object::new(ctx.clone()).expect("object");
       let class = class(&ctx, "Base", 1, &prototype, &[], |call| {
-        let Some(object) = call.made(&call.held_as(0)?)? else {
+        let Some(object) = call.made()? else {
           return Err(rquickjs::Exception::throw_type(call.ctx(), "called plainly"));
         };
         object.set("given", call.arg(0))?;

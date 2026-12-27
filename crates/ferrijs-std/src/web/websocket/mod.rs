@@ -195,12 +195,12 @@ fn added<'js>(ctx: &Ctx<'js>, given: &Value<'js>) -> Result<Vec<(String, String)
 /// `new WebSocket(url, protocols)`. What it holds is its prototype and `EventTarget`.
 fn make<'js>(call: Call<'_, 'js>, dial: &Rc<dyn Dial>) -> Result<Value<'js>> {
   let ctx = call.ctx();
-  if !call.is_new()? {
+  if !call.is_new() {
     let message = "Class constructor WebSocket cannot be invoked without 'new'";
     return Err(rquickjs::Exception::throw_type(ctx, message));
   }
   needs(&call, "WebSocket constructor")?;
-  let Some(made) = call.made(&call.held_as(0)?)? else {
+  let Some(made) = call.made()? else {
     return call.undefined();
   };
   let url = address(ctx, &call.arg(0).get::<rquickjs::Coerced<String>>()?.0)?;

@@ -334,7 +334,7 @@ fn instance<'js, C: rquickjs::class::JsClass<'js>>(call: &Call<'_, 'js>, value: 
 }
 
 fn make_writer<'js>(call: &Call<'_, 'js>, name: &str, views_are_hosts: bool) -> Result<Value<'js>> {
-  if !call.is_new()? {
+  if !call.is_new() {
     return Err(without_new(call.ctx(), name));
   }
   let mut written = Written::default();
@@ -345,7 +345,7 @@ fn make_writer<'js>(call: &Call<'_, 'js>, name: &str, views_are_hosts: bool) -> 
 
 fn make_reader<'js>(call: &Call<'_, 'js>, name: &str) -> Result<Value<'js>> {
   let ctx = call.ctx();
-  if !call.is_new()? {
+  if !call.is_new() {
     return Err(without_new(ctx, name));
   }
   let buffer = call.arg(0);

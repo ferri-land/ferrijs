@@ -55,7 +55,7 @@ const ILLEGAL: Native = |call| {
 
 /// `new Stats(dev, mode, ...)`, which some libraries make their own with.
 const STATS: Native = |call| {
-  let Some(made) = call.made(&call.held_as(0)?)? else {
+  let Some(made) = call.made()? else {
     return Err(rquickjs::Exception::throw_type(
       call.ctx(),
       "Class constructor Stats cannot be invoked without 'new'",

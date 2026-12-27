@@ -242,7 +242,7 @@ fn channel<'js>(realm: &Realm<'js>, name: &Value<'js>) -> Result<Object<'js>> {
 }
 
 fn make_channel<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
-  let Some(made) = call.made(&call.held_as(0)?)? else {
+  let Some(made) = call.made()? else {
     return Err(plainly(call.ctx(), "Channel"));
   };
   let name = call.arg(0);
@@ -509,7 +509,7 @@ const BOUNDED: &[(&str, i32, Native)] = &[
 ];
 
 fn make_bounded<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
-  let Some(made) = call.made(&call.held_as(0)?)? else {
+  let Some(made) = call.made()? else {
     return Err(plainly(call.ctx(), "BoundedChannel"));
   };
   let realm = loaded(call.ctx())?;
@@ -751,7 +751,7 @@ const TRACING: &[(&str, i32, Native)] = &[
 
 fn make_tracing<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
   let ctx = call.ctx();
-  let Some(made) = call.made(&call.held_as(0)?)? else {
+  let Some(made) = call.made()? else {
     return Err(plainly(ctx, "TracingChannel"));
   };
   let (realm, given) = (loaded(ctx)?, call.arg(0));
@@ -813,11 +813,9 @@ fn build<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
   let (map_part, idle, active) = (intrinsic("Map")?, object()?, object()?);
   let (bounds, tracing) = (object()?, object()?);
   let channel_class = class(ctx, "Channel", 1, &idle, &[], make_channel)?;
-  class(ctx, "ActiveChannel", 0, &active, &[], |call| {
-    match call.made(&call.held_as(0)?)? {
-      Some(made) => call.answer(made),
-      None => Err(plainly(call.ctx(), "ActiveChannel")),
-    }
+  class(ctx, "ActiveChannel", 0, &active, &[], |call| match call.made()? {
+    Some(made) => call.answer(made),
+    None => Err(plainly(call.ctx(), "ActiveChannel")),
   })?;
   for (prototype, listening, own) in [(&idle, false, IDLE), (&active, true, ACTIVE)] {
     methods(prototype, false, CHANNEL)?;

@@ -902,13 +902,12 @@ const STRICT: &[(&str, &str)] = &[
 
 const ASSERT: Native = |call| {
   let ctx = call.ctx();
-  let prototype: Object<'_> = call.held_as(0)?;
-  if !call.is_new()? {
+  if !call.is_new() {
     let message = "Class constructor Assert cannot be invoked without `new`";
     return Err(coded(ctx, "TypeError", "ERR_CONSTRUCT_CALL_REQUIRED", message));
   }
   let kept = kept(ctx)?;
-  let this = call.made(&prototype)?;
+  let this = call.made()?;
   let this = this.ok_or_else(|| rquickjs::Exception::throw_type(ctx, "Illegal invocation"))?;
   let options = Object::new_proto(ctx.clone(), None)?;
   options.set("strict", true)?;

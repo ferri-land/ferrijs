@@ -1096,7 +1096,7 @@ pub(super) fn made<'js>(call: &Call<'_, 'js>) -> Result<Object<'js>> {
     },
     None => call.this_ref().inherits(line)?,
   };
-  if ours && let Some(made) = call.made(&prototype)? {
+  if ours && let Some(made) = call.made()? {
     return Ok(made);
   }
   Object::new_proto(call.ctx().clone(), Some(&prototype))

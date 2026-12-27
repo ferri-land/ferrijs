@@ -78,7 +78,7 @@ pub(crate) fn is(object: &Object<'_>, name: &'static str) -> Result<bool> {
 pub(crate) fn made<'js>(call: &Call<'_, 'js>, prototype: &Object<'js>) -> Result<Option<Object<'js>>> {
   let this = call.this_ref();
   if this.is_function() || (this.is_object() && this.inherits(Ref::of(prototype.as_value()))?) {
-    return call.made(prototype);
+    return call.made();
   }
   Ok(None)
 }

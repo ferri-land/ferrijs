@@ -204,7 +204,7 @@ fn instance<'js>(call: &Call<'_, 'js>) -> Result<std::result::Result<Object<'js>
     }
     false
   });
-  if is_ours && let Some(made) = call.made(&prototype)? {
+  if is_ours && let Some(made) = call.made()? {
     return Ok(Ok(made));
   }
   let class: rquickjs::function::Constructor<'js> = own.into_value().get()?;

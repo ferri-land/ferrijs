@@ -150,8 +150,7 @@ fn write<'js>(call: &Call<'_, 'js>, chunk: &Value<'js>) -> Result<Value<'js>> {
 
 const DECODER: Native = |call| {
   let ctx = call.ctx();
-  let prototype: Object<'_> = call.held_as(0)?;
-  let Some(made) = call.made(&prototype)? else {
+  let Some(made) = call.made()? else {
     return call.undefined();
   };
   let coding = call.arg_ref(0);

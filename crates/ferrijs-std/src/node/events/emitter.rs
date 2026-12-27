@@ -771,7 +771,7 @@ pub(super) fn build<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>> {
   prototype.set(emitters.count.atom(), 0)?;
   prototype.set(emitters.most.atom(), rquickjs::Undefined)?;
   let made = class(ctx, "EventEmitter", 1, &prototype, &[], |call| {
-    let Some(made) = call.made(&call.held_as(0)?)? else {
+    let Some(made) = call.made()? else {
       return Err(rquickjs::Exception::throw_type(
         call.ctx(),
         "EventEmitter needs an object to be called on, or `new`",

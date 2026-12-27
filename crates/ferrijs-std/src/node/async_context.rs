@@ -165,7 +165,7 @@ fn plainly(ctx: &Ctx<'_>, name: &str) -> rquickjs::Error {
 
 fn make_resource<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
   let ctx = call.ctx();
-  let Some(made) = call.made(&call.held_as(0)?)? else {
+  let Some(made) = call.made()? else {
     return Err(plainly(ctx, "AsyncResource"));
   };
   check::string(ctx, &call.arg(0), "type")?;
@@ -276,7 +276,7 @@ const RESOURCE: &[(&str, i32, crate::utils::native::Native)] = &[
 
 fn make_storage<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
   let ctx = call.ctx();
-  let Some(made) = call.made(&call.held_as(0)?)? else {
+  let Some(made) = call.made()? else {
     return Err(plainly(ctx, "AsyncLocalStorage"));
   };
   let given = call.arg(0);

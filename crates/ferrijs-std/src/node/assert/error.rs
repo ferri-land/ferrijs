@@ -326,7 +326,7 @@ pub(super) const NEW: Native = |call| {
   let ctx = call.ctx();
   let options = check::object(ctx, &call.arg(0), "options")?;
   let target = call.this();
-  if !call.is_new()? {
+  if !call.is_new() {
     let message = "Class constructor AssertionError cannot be invoked without 'new'";
     return Err(rquickjs::Exception::throw_type(ctx, message));
   }

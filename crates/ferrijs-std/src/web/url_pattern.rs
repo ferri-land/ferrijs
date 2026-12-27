@@ -109,7 +109,7 @@ fn compile<'js>(ctx: &Ctx<'js>, source: &str, ignore_case: bool) -> Result<Objec
 fn make<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
   let ctx = call.ctx();
   let made = if call.this_ref().is_function() {
-    call.made(&call.held_as(0)?)?
+    call.made()?
   } else {
     None
   };

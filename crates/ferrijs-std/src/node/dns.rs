@@ -807,7 +807,7 @@ fn set_local_address<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
 
 fn make_resolver<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
   let ctx = call.ctx();
-  let Some(made) = call.made(&call.held_as(0)?)? else {
+  let Some(made) = call.made()? else {
     return Err(rquickjs::Exception::throw_type(
       ctx,
       "Class constructor Resolver cannot be invoked without 'new'",
