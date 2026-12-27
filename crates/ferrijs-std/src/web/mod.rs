@@ -22,14 +22,15 @@ pub mod url_pattern;
 pub mod websocket;
 pub(crate) mod wire;
 
-use base64::Engine as _;
-use base64::engine::GeneralPurpose;
-use base64::engine::general_purpose::GeneralPurposeConfig;
-use rquickjs::Ctx;
+use base64_simd::AsOut as _;
 use rquickjs::function::Func;
 use rquickjs::object::Property;
+use rquickjs::{Ctx, Value};
 
 use crate::exceptions::DOMException;
+use crate::utils::chars::{Text, Units};
+use crate::utils::native::{Call, Native, native};
+use crate::utils::raw::Ref;
 
 /// Install `atob`, `btoa`, `structuredClone`, `reportError`, `performance`,
 /// `FormData`, `CompressionStream` / `DecompressionStream`, `MessageChannel`
@@ -58,38 +59,10 @@ pub fn init(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
 pub fn init_base(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
   let globals = ctx.globals();
 
-  // btoa/atob over a Latin1 "binary string", per the WHATWG contract.
-  // Writable and configurable but not enumerable: the attributes the
-  // engine's own pair carried when this replaced them in place, kept now
-  // that the realm is built without the engine's.
-  globals.prop(
-    "btoa",
-    Property::from(Func::from(|ctx: Ctx<'_>, s: String| -> rquickjs::Result<String> {
-      let mut bytes = Vec::with_capacity(s.len());
-      for ch in s.chars() {
-        let c = ch as u32;
-        if c > 0xFF {
-          let message = "string contains characters outside the Latin1 range";
-          return Err(DOMException::invalid_character_error(&ctx, message));
-        }
-        bytes.push(c as u8);
-      }
-      Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
-    }))
-    .writable()
-    .enumerable()
-    .configurable(),
-  )?;
-  globals.prop(
-    "atob",
-    Property::from(Func::from(|ctx: Ctx<'_>, s: String| -> rquickjs::Result<String> {
-      let bytes = forgiving_base64_decode(&s).map_err(|m| DOMException::invalid_character_error(&ctx, m))?;
-      Ok(bytes.into_iter().map(|b| b as char).collect())
-    }))
-    .writable()
-    .enumerable()
-    .configurable(),
-  )?;
+  for (name, body) in [("btoa", btoa as Native), ("atob", atob)] {
+    let function = native(ctx, name, 1, &[], body)?;
+    globals.prop(name, Property::from(function).writable().enumerable().configurable())?;
+  }
 
   globals.set("structuredClone", Func::from(clone::structured_clone))?;
   globals.set("reportError", Func::from(messaging::report_error))?;
@@ -106,40 +79,47 @@ pub fn init_form_data(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
   rquickjs::Class::<form_data::FormDataJs>::define(&ctx.globals())
 }
 
-/// WHATWG "forgiving-base64 decode"
-/// (<https://infra.spec.whatwg.org/#forgiving-base64-decode>): strip
-/// ALL ASCII whitespace (not just the ends), reject a length ≡ 1 mod 4,
-/// tolerate missing/partial `=` padding, and discard non-zero trailing
-/// bits. `base64::STANDARD` does none of this (canonical padding only,
-/// no whitespace), so a spec-conformant `atob` needs the explicit
-/// algorithm here.
-fn forgiving_base64_decode(input: &str) -> Result<Vec<u8>, &'static str> {
-  let mut s: String = input
-    .chars()
-    .filter(|c| !matches!(c, '\t' | '\n' | '\u{0C}' | '\r' | ' '))
-    .collect();
-  // At most two trailing '=' are stripped; any remaining '=' (or one
-  // that leaves length ≡ 1 mod 4) is invalid.
-  if s.ends_with('=') {
-    s.pop();
-    if s.ends_with('=') {
-      s.pop();
-    }
+/// `String(data)`, which has to be given.
+fn data<'a>(call: &'a Call<'_, '_>) -> rquickjs::Result<Ref<'a, 'a>> {
+  if call.count() == 0 {
+    return Err(crate::node::check::missing(call.ctx(), &["input"]));
   }
-  if s.len() % 4 == 1 || s.contains('=') {
-    return Err("invalid base64 length");
+  Ok(call.arg_ref(0))
+}
+
+/// `btoa(data)`: a character of the string is a byte.
+fn btoa<'js>(call: Call<'_, 'js>) -> rquickjs::Result<Value<'js>> {
+  let data = data(&call)?;
+  let encode = |bytes: &[u8]| {
+    let encoder = base64_simd::STANDARD;
+    let made = call.engine().latin1(encoder.encoded_length(bytes.len()), |room| {
+      let _ = encoder.encode(bytes, room.as_out());
+    })?;
+    Ok(call.give(made))
+  };
+  let text = Text::of(data)?;
+  if text.bytes().is_ascii() {
+    return encode(text.bytes());
   }
-  if !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/') {
-    return Err("invalid base64 character");
+  let units: Result<Vec<u8>, _> = Units::of(data)?.all().iter().copied().map(u8::try_from).collect();
+  match units {
+    Ok(bytes) => encode(&bytes),
+    Err(_) => Err(DOMException::invalid_character_error(call.ctx(), "Invalid character")),
   }
-  // No-pad alphabet, padding indifferent (we stripped it), trailing
-  // bits discarded — exactly the forgiving contract.
-  let engine = GeneralPurpose::new(
-    &base64::alphabet::STANDARD,
-    GeneralPurposeConfig::new()
-      .with_encode_padding(false)
-      .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent)
-      .with_decode_allow_trailing_bits(true),
-  );
-  engine.decode(s.as_bytes()).map_err(|_| "invalid base64")
+}
+
+/// `atob(data)`: <https://infra.spec.whatwg.org/#forgiving-base64-decode>
+fn atob<'js>(call: Call<'_, 'js>) -> rquickjs::Result<Value<'js>> {
+  let text = Text::of(data(&call)?)?;
+  if let Ok(bytes) = base64_simd::forgiving_decode_to_vec(text.bytes()) {
+    let made = call.engine().latin1(bytes.len(), |room| room.copy_from_slice(&bytes))?;
+    return Ok(call.give(made));
+  }
+  let is_of_base64 = |byte: &u8| byte.is_ascii_alphanumeric() || b"+/\t\n\x0C\r ".contains(byte);
+  let message = if text.bytes().iter().all(is_of_base64) {
+    "The string to be decoded is not correctly encoded."
+  } else {
+    "Invalid character"
+  };
+  Err(DOMException::invalid_character_error(call.ctx(), message))
 }

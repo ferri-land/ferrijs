@@ -165,10 +165,8 @@ impl Key<'_> {
   /// The name as text, if it is any.
   pub fn text(&self) -> Result<String> {
     let raw = self.engine.ctx;
-    let text = super::chars::Text::new(raw, |length| unsafe {
-      qjs::JS_AtomToCStringLen(raw, length, self.id.0)
-    })?;
-    Ok(String::from_utf8_lossy(text.bytes()).into_owned())
+    let text = super::chars::Utf8::new(raw, |length| unsafe { qjs::JS_AtomToUtf8Len(raw, length, self.id.0) })?;
+    Ok(text.text().to_owned())
   }
 }
 
@@ -400,6 +398,12 @@ impl<'c> Engine<'c> {
     self.own(unsafe { qjs::JS_NewStringLen(self.ctx, text.as_ptr().cast(), text.len() as _) })
   }
 
+  /// [`Self::text`] of what is known to be UTF-8, which is not checked again.
+  pub fn str(self, text: &str) -> Result<Own<'c>> {
+    // SAFETY: the bytes are read for the call.
+    self.own(unsafe { qjs::JS_NewStringUtf8(self.ctx, text.as_ptr().cast(), text.len() as _) })
+  }
+
   /// An array of these bytes, as numbers.
   pub fn bytes_list(self, bytes: &[u8]) -> Result<Own<'c>> {
     let numbers: Vec<_> = bytes
@@ -409,6 +413,20 @@ impl<'c> Engine<'c> {
     let count = i32::try_from(numbers.len()).unwrap_or(i32::MAX);
     // SAFETY: numbers are references to nothing.
     self.own(unsafe { qjs::JS_NewArrayFrom(self.ctx, count, numbers.as_ptr()) })
+  }
+
+  /// A string of `length` characters of Latin-1, which `write` puts there. What it leaves
+  /// is zero.
+  pub fn latin1(self, length: usize, write: impl FnOnce(&mut [u8])) -> Result<Own<'c>> {
+    let mut made = std::mem::MaybeUninit::uninit();
+    // SAFETY: a live context. The memory is that long and nobody else has the string yet.
+    unsafe {
+      let room = qjs::JS_NewStringRoom(self.ctx, length as _, made.as_mut_ptr());
+      let made = self.own(made.assume_init())?;
+      room.write_bytes(0, length);
+      write(std::slice::from_raw_parts_mut(room, length));
+      Ok(made)
+    }
   }
 
   /// A string of these units of UTF-16.

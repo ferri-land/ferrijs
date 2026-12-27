@@ -686,36 +686,25 @@ fn build_require_fn<'js>(
   let require = Function::new(
     ctx.clone(),
     move |ctx: Ctx<'js>, specifier: rquickjs::String<'js>| -> rquickjs::Result<Value<'js>> {
-      // Borrow QuickJS's UTF-8 buffer directly to avoid allocating a `String`
-      // on every `require('node:...')` lookup.
-      let raw_ctx = ctx.as_raw().as_ptr();
-      let mut len: rquickjs::qjs::size_t = 0;
-      let ptr = unsafe { rquickjs::qjs::JS_ToCStringLen2(raw_ctx, &raw mut len, specifier.as_raw(), false) };
-      if ptr.is_null() {
-        return Err(rquickjs::Error::Exception);
+      // Not copied, for `require('node:...')` is asked often.
+      let text = specifier.to_utf8()?;
+      let spec = text.as_str();
+      let mut found = None;
+      for hook in st.hooks.iter() {
+        if let Some(ns) = hook.namespace(&ctx, spec)? {
+          found = Some(ns);
+          break;
+        }
       }
-      let res = {
-        let bytes = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), usize::try_from(len).unwrap_or(0)) };
-        let spec = String::from_utf8_lossy(bytes);
-        let mut found = None;
-        for hook in st.hooks.iter() {
-          if let Some(ns) = hook.namespace(&ctx, &spec)? {
-            found = Some(ns);
-            break;
-          }
-        }
-        if let Some(ns) = found {
-          Ok(ns.into_value())
-        } else if let Some(ns) = st.registry.namespace(&ctx, &spec)? {
-          Ok(ns.into_value())
-        } else if let Some(val) = try_load_file_module(&ctx, &st, fixed_for_req.as_deref(), &spec)? {
-          Ok(val)
-        } else {
-          Err(throw_module_not_found(&ctx, &spec, &st.registry))
-        }
-      };
-      unsafe { rquickjs::qjs::JS_FreeCString(raw_ctx, ptr) };
-      res
+      if let Some(ns) = found {
+        Ok(ns.into_value())
+      } else if let Some(ns) = st.registry.namespace(&ctx, spec)? {
+        Ok(ns.into_value())
+      } else if let Some(val) = try_load_file_module(&ctx, &st, fixed_for_req.as_deref(), spec)? {
+        Ok(val)
+      } else {
+        Err(throw_module_not_found(&ctx, spec, &st.registry))
+      }
     },
   )?;
 

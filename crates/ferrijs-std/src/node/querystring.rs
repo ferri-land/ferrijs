@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use rquickjs::{Array, Ctx, Function, IntoJs as _, Object, Result, Value, prelude::Opt};
 
 use super::bundled::bundled_module;
-use super::render::{text_of, with_text};
+use super::render::{text_of, with_halves};
 use crate::buffer::Buffer;
 use crate::node::throw_error;
 use crate::utils::native::{Call, caught, native};
@@ -152,7 +152,7 @@ fn stringify<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
         out.push_str(&text_of(&encoded)?);
         Ok(())
       },
-      None if value.is_string() => with_text(value, |bytes| encode(call.ctx(), bytes, out))?,
+      None if value.is_string() => with_halves(value, |bytes| encode(call.ctx(), bytes, out))?,
       None => encode(call.ctx(), text.unwrap_or_default().as_bytes(), out),
     }
   };
@@ -303,7 +303,7 @@ fn build<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
       value = string.call((value,))?;
     }
     let mut out = String::new();
-    with_text(&value, |bytes| encode(call.ctx(), bytes, &mut out))??;
+    with_halves(&value, |bytes| encode(call.ctx(), bytes, &mut out))??;
     call.answer(out)
   })?;
   let unescape = native(ctx, "unescape", 2, &[], |call| {

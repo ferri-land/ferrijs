@@ -550,7 +550,7 @@ pub unsafe extern "C" fn napi_get_value_string_utf8(
     check_arg!(env, result);
   }
   let mut len: qjs::size_t = 0;
-  let cstr = unsafe { qjs::JS_ToCStringLen2(env.ctx, &raw mut len, val, false) };
+  let cstr = unsafe { qjs::JS_ToUtf8Len(env.ctx, &raw mut len, val) };
   if cstr.is_null() {
     return env.set_last_error(Status::napi_pending_exception);
   }

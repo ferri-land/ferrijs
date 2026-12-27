@@ -997,7 +997,6 @@ name = "ferrijs-std"
 version = "0.14.0"
 dependencies = [
  "aws-lc-rs",
- "base64",
  "base64-simd",
  "brotli",
  "dunce",

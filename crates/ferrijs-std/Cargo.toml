@@ -34,7 +34,6 @@ rustc-hash = { workspace = true }
 futures-util = { workspace = true }
 ferrijs-permissions = { workspace = true }
 either = { workspace = true }
-base64 = { workspace = true }
 # WebCrypto and `node:crypto`.
 # The one C crypto library in the tree. A host that also speaks TLS links the
 # same aws-lc-sys through rustls, so there is a single copy of AWS-LC in the
@@ -43,8 +42,8 @@ aws-lc-rs = { version = "1.20", optional = true }
 rand = { version = "0.10", features = ["std", "std_rng", "thread_rng"], default-features = false }
 
 
-base64-simd = { version = "0.8", features = ["alloc"], default-features = false }
-hex-simd = { version = "0.8", features = ["alloc"], default-features = false }
+base64-simd = { version = "0.8", features = ["alloc", "detect"], default-features = false }
+hex-simd = { version = "0.8", features = ["alloc", "detect"], default-features = false }
 half = { version = "2", default-features = false }
 memchr = "2"
 sysinfo = { version = "0.40", default-features = false, features = ["system", "network"] }

@@ -256,15 +256,13 @@ impl Walker {
 
   unsafe fn string(&self, value: qjs::JSValue) -> Walked<String> {
     let mut len: qjs::size_t = 0;
-    let ptr = unsafe { qjs::JS_ToCStringLen2(self.ctx, &raw mut len, value, false) };
+    let ptr = unsafe { qjs::JS_ToUtf8Len(self.ctx, &raw mut len, value) };
     if ptr.is_null() {
       return Err(Failed);
     }
     let bytes = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), usize::try_from(len).unwrap_or(0)) };
-    let text = match std::str::from_utf8(bytes) {
-      Ok(text) => text.to_owned(),
-      Err(error) => lossy(bytes, error),
-    };
+    // SAFETY: the engine writes nothing but UTF-8 with this call.
+    let text = unsafe { std::str::from_utf8_unchecked(bytes) }.to_owned();
     unsafe { qjs::JS_FreeCString(self.ctx, ptr.cast::<c_char>()) };
     Ok(text)
   }
@@ -276,15 +274,13 @@ impl Walker {
       return Ok(key.clone());
     }
     let mut len: qjs::size_t = 0;
-    let ptr = unsafe { qjs::JS_AtomToCStringLen(self.ctx, &raw mut len, atom) };
+    let ptr = unsafe { qjs::JS_AtomToUtf8Len(self.ctx, &raw mut len, atom) };
     if ptr.is_null() {
       return Err(Failed);
     }
     let bytes = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), usize::try_from(len).unwrap_or(0)) };
-    let key = match std::str::from_utf8(bytes) {
-      Ok(text) => text.to_owned(),
-      Err(error) => lossy(bytes, error),
-    };
+    // SAFETY: the engine writes nothing but UTF-8 with this call.
+    let key = unsafe { std::str::from_utf8_unchecked(bytes) }.to_owned();
     unsafe { qjs::JS_FreeCString(self.ctx, ptr) };
     self
       .keys
@@ -563,32 +559,6 @@ impl Drop for Names {
     if !self.table.is_null() {
       // SAFETY: the table and its atoms came from `JS_GetOwnPropertyNames`.
       unsafe { qjs::JS_FreePropertyEnum(self.ctx, self.table, self.count) }
-    }
-  }
-}
-
-/// `ferrijs-serde`'s `to_string_lossy`: one U+FFFD per invalid sequence,
-/// a 3-byte lone surrogate counting as one.
-fn lossy(mut bytes: &[u8], mut error: std::str::Utf8Error) -> String {
-  let mut out = String::with_capacity(bytes.len());
-  loop {
-    let (valid, after) = bytes.split_at(error.valid_up_to());
-    // SAFETY: `valid_up_to` bytes are valid UTF-8 by definition.
-    out.push_str(unsafe { std::str::from_utf8_unchecked(valid) });
-    out.push(char::REPLACEMENT_CHARACTER);
-    let lone_surrogate = matches!(after, [0xED, 0xA0..=0xBF, 0x80..=0xBF, ..]);
-    let skip = if lone_surrogate {
-      3
-    } else {
-      error.error_len().unwrap_or(after.len())
-    };
-    bytes = &after[skip.min(after.len())..];
-    match std::str::from_utf8(bytes) {
-      Ok(rest) => {
-        out.push_str(rest);
-        return out;
-      },
-      Err(next) => error = next,
     }
   }
 }

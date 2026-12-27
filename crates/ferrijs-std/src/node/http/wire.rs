@@ -1000,11 +1000,7 @@ fn index_of(name: &str) -> Option<u32> {
 /// The bytes of a string or a view, for as long as `with` runs.
 pub(super) fn with_content<'js, R>(ctx: &Ctx<'js>, content: &Value<'js>, with: impl FnOnce(&[u8]) -> R) -> Result<R> {
   if content.is_string() {
-    return crate::node::render::with_text(content, |text| match std::str::from_utf8(text) {
-      Ok(_) => with(text),
-      // A surrogate with no partner, which UTF-8 has no form for.
-      Err(_) => with(String::from_utf8_lossy(text).as_bytes()),
-    });
+    return crate::node::render::with_text(content, |text| with(text.as_bytes()));
   }
   Ok(with(ObjectBytes::from(ctx, content)?.as_bytes(ctx)?))
 }

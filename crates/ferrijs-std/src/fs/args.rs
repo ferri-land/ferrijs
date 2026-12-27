@@ -152,7 +152,7 @@ pub(super) fn path(ctx: &Ctx<'_>, value: &Value<'_>, name: &str) -> Result<PathB
     check::invalid_type(ctx, name, expected, value)
   };
   let bytes = if value.is_string() {
-    with_text(value, <[u8]>::to_vec)?
+    with_text(value, |text| text.as_bytes().to_vec())?
   } else if let Some(bytes) = Ref::of(value).bytes() {
     bytes.to_vec()
   } else {

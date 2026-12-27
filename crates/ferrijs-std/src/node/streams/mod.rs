@@ -30,7 +30,7 @@ use super::events::emitter::{Emitters, emitters};
 use super::{check, make_error};
 use crate::buffer::coding::Coding;
 use crate::uncaught::{Tick, tick};
-use crate::utils::chars::Text;
+use crate::utils::chars::{Text, Utf8};
 use crate::utils::kept::{Kept, Kind, Record};
 use crate::utils::native::{Args, Call, Native, native_raw};
 use crate::utils::raw::{Engine, Name, Own, Ref};
@@ -370,12 +370,7 @@ impl<'a, 'js> K<'a, 'js> {
   pub fn buffer_from(self, text: Ref<'_, '_>, encoding: Ref<'_, '_>) -> Result<Own<'a>> {
     let utf8 = encoding.is_undefined() || encoding.is(Ref::of(self.s.n.utf8.value()));
     if utf8 && text.is_string() {
-      let whole = super::render::with_text(&text.to_value(self.ctx), |bytes| {
-        std::str::from_utf8(bytes).is_ok().then(|| bytes.to_vec())
-      })?;
-      if let Some(bytes) = whole {
-        return self.buffer_of(bytes);
-      }
+      return self.buffer_of(Utf8::of(text)?.text().as_bytes().to_vec());
     }
     self.call(Ref::of(&self.s.buffer_from), &[text, encoding])
   }

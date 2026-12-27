@@ -6,7 +6,6 @@
 //! streams, `Buffer.from`, `setInputFiles` — reads through here rather
 //! than repeating the walk.
 
-use base64::Engine as _;
 use rquickjs::{Ctx, Value};
 
 use super::throw_named;
@@ -38,8 +37,8 @@ pub fn buffer_source_bytes(ctx: &Ctx<'_>, value: &Value<'_>) -> rquickjs::Result
 fn decode(ctx: &Ctx<'_>, s: &str, encoding: &str) -> rquickjs::Result<Vec<u8>> {
   match encoding {
     "utf8" | "utf-8" => Ok(s.as_bytes().to_vec()),
-    "base64" => base64::engine::general_purpose::STANDARD
-      .decode(s)
+    "base64" => base64_simd::STANDARD
+      .decode_to_vec(s)
       .map_err(|e| throw_named(ctx, "TypeError", format!("invalid base64: {e}"))),
     // By bytes: two of them may be no characters.
     "hex" => hex_simd::decode_to_vec(&s.as_bytes()[..s.len() & !1])

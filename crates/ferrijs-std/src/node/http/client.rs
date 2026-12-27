@@ -384,8 +384,7 @@ fn prepare<'js>(m: &Message<'_, 'js>, asked: Wanted<'js>) -> Result<()> {
     }
     let auth = get("auth")?;
     if check::truthy(&auth)? && !check::truthy(&outgoing::get_header(m, "authorization")?)? {
-      use base64::Engine as _;
-      let auth = base64::engine::general_purpose::STANDARD.encode(text_of(&auth)?);
+      let auth = base64_simd::STANDARD.encode_to_string(text_of(&auth)?);
       let args = ["Authorization".into_js(ctx)?, format!("Basic {auth}").into_js(ctx)?];
       invoke(m.object, "setHeader", &args)?;
     }

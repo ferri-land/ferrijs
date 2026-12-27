@@ -36,8 +36,7 @@ fn key_of<'js>(http: &Http<'js>, value: &Value<'js>) -> Result<String> {
     return Ok(key);
   }
   if let Some(bytes) = Ref::of(value).bytes() {
-    use base64::Engine as _;
-    let text = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let text = base64_simd::STANDARD.encode_to_string(bytes);
     return Ok(format!("v{}:{text}", bytes.len()));
   }
   if let Some(object) = value.as_object() {

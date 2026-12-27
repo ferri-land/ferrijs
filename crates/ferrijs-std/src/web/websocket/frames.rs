@@ -1,7 +1,6 @@
 //! What goes over the connection of a `WebSocket`, after RFC 6455: the client's side.
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
+use base64_simd::STANDARD;
 
 /// The most that one message can have. The other side says how long one is, and is not
 /// to say how much memory a realm uses.
@@ -198,12 +197,12 @@ pub fn close(why: Option<(u16, &str)>) -> Vec<u8> {
 
 /// What the client asks with, new for each connection.
 pub fn key() -> String {
-  STANDARD.encode(rand::random::<[u8; 16]>())
+  STANDARD.encode_to_string(rand::random::<[u8; 16]>())
 }
 
 /// What a server that speaks the protocol answers to that.
 pub fn accepted(key: &str) -> String {
-  STANDARD.encode(sha1(format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes()))
+  STANDARD.encode_to_string(sha1(format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes()))
 }
 
 /// SHA-1, which the protocol has as a check of understanding and not for safety. The

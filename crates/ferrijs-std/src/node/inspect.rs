@@ -220,7 +220,7 @@ impl Inspector {
       Value::from_raw(ctx.clone(), qjs::JS_DupValue(ctx.as_raw().as_ptr(), raw))
     };
     let first = value(0);
-    if argc > 1 && first.is_string() && with_text(&first, |text| text.contains(&b'%'))? {
+    if argc > 1 && first.is_string() && with_text(&first, |text| text.contains('%'))? {
       let args: Vec<Value<'_>> = (0..argc).map(value).collect();
       return self.args(out, &args);
     }
@@ -277,7 +277,7 @@ impl Inspector {
   pub fn value(self, out: &mut String, value: &Value<'_>, depth: usize) -> rquickjs::Result<()> {
     match value.type_of() {
       Type::String if self.bare_top_string && depth == 0 => {
-        return with_text(value, |text| self.bare(out, &String::from_utf8_lossy(text)));
+        return with_text(value, |text| self.bare(out, text));
       },
       Type::Int if !self.styled => {
         let _ = write!(out, "{}", value.as_int().unwrap_or_default());

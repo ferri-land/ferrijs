@@ -2,13 +2,11 @@
 
 #![allow(unsafe_code)]
 
-use std::borrow::Cow;
-
-use hex_simd::AsciiCase;
+use hex_simd::{AsOut as _, AsciiCase};
 use rquickjs::{Ctx, Result, Value, qjs};
 
 use crate::node::coded;
-use crate::utils::chars::{Text, Units};
+use crate::utils::chars::{Text, Units, Utf8};
 use crate::utils::raw::{Engine, Own, Ref};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,9 +65,9 @@ impl Coding {
     if name.is_undefined() {
       return Ok(Self::Utf8);
     }
-    let text = Text::of(name)?;
-    Self::named(text.bytes()).ok_or_else(|| {
-      let name = String::from_utf8_lossy(text.bytes());
+    let text = Utf8::of(name)?;
+    let name = text.text();
+    Self::named(name.as_bytes()).ok_or_else(|| {
       coded(
         ctx,
         "TypeError",
@@ -86,26 +84,6 @@ impl Coding {
     }
     Self::of(ctx, name)
   }
-}
-
-/// UTF-8 with the character that stands for none in the place of half a one.
-fn mended(bytes: &[u8]) -> Cow<'_, [u8]> {
-  // What the engine writes is no UTF-8 for this reason alone.
-  if memchr::memchr(0xED, bytes).is_none() || std::str::from_utf8(bytes).is_ok() {
-    return Cow::Borrowed(bytes);
-  }
-  let mut out = Vec::with_capacity(bytes.len());
-  let mut rest = bytes;
-  while let Some(at) = memchr::memchr(0xED, rest) {
-    // A character of its own that begins so goes on below 0xA0.
-    let is_half = rest.get(at + 1).is_some_and(|next| *next >= 0xA0);
-    let end = (at + 3).min(rest.len());
-    out.extend_from_slice(&rest[..at]);
-    out.extend_from_slice(if is_half { b"\xEF\xBF\xBD" } else { &rest[at..end] });
-    rest = &rest[end..];
-  }
-  out.extend_from_slice(rest);
-  Cow::Owned(out)
 }
 
 /// The value of a character in either of the alphabets, or something above 63.
@@ -190,13 +168,12 @@ pub(crate) fn from_hex(text: &[u8]) -> Vec<u8> {
 
 /// The bytes of a string. The caller sees to it that the text is there while they are.
 pub(crate) fn encoded(text: Ref<'_, '_>, coding: Coding, body: impl FnOnce(&[u8]) -> Result<()>) -> Result<()> {
-  let all = Text::of(text)?;
-  let bytes = all.bytes();
+  let all = Utf8::of(text)?;
+  let bytes = all.text().as_bytes();
   let is_plain = bytes.is_ascii();
   #[allow(clippy::cast_possible_truncation)] // As Node, which takes the lower byte.
   match coding {
-    Coding::Utf8 if is_plain => body(bytes),
-    Coding::Utf8 => body(&mended(bytes)),
+    Coding::Utf8 => body(bytes),
     Coding::Latin1 | Coding::Ascii if is_plain => body(bytes),
     Coding::Latin1 | Coding::Ascii => {
       let units = Units::of(text)?;
@@ -217,7 +194,10 @@ pub(crate) fn encoded(text: Ref<'_, '_>, coding: Coding, body: impl FnOnce(&[u8]
 pub(crate) fn byte_length(text: Ref<'_, '_>, coding: Coding) -> Result<usize> {
   if coding == Coding::Utf8 {
     // Half a character is three bytes, and so is what stands for it.
-    return Ok(Text::of(text)?.len());
+    // SAFETY: a live value of a live context.
+    #[allow(unsafe_code)]
+    let length = unsafe { qjs::JS_GetUtf8Length(text.engine().raw(), text.raw()) };
+    return usize::try_from(length).map_err(|_| rquickjs::Error::Exception);
   }
   let count = text.len()? as usize;
   Ok(match coding {
@@ -254,25 +234,20 @@ pub(crate) fn text_length(bytes: &[u8], coding: Coding) -> usize {
 
 /// The text of what should be UTF-8.
 pub(crate) fn utf8_text<'c>(engine: Engine<'c>, bytes: &[u8]) -> Result<Own<'c>> {
-  // Mending goes byte by byte even where there is nothing to mend.
-  if bytes.is_ascii() || std::str::from_utf8(bytes).is_ok() {
-    return engine.text(bytes);
+  match simdutf8::basic::from_utf8(bytes) {
+    Ok(text) => engine.str(text),
+    Err(_) => engine.str(&String::from_utf8_lossy(bytes)),
   }
-  engine.text(String::from_utf8_lossy(bytes).as_bytes())
 }
 
 /// The text of `bytes`.
 pub(crate) fn decoded<'c>(engine: Engine<'c>, bytes: &[u8], coding: Coding) -> Result<Own<'c>> {
   match coding {
-    Coding::Utf8 | Coding::Latin1 | Coding::Ascii if bytes.is_ascii() => engine.text(bytes),
     Coding::Utf8 => utf8_text(engine, bytes),
-    Coding::Latin1 => {
-      let text: String = bytes.iter().map(|byte| char::from(*byte)).collect();
-      engine.text(text.as_bytes())
-    },
+    Coding::Latin1 => engine.latin1(bytes.len(), |room| room.copy_from_slice(bytes)),
     Coding::Ascii => {
-      let plain: Vec<u8> = bytes.iter().map(|byte| byte & 0x7F).collect();
-      engine.text(&plain)
+      let plain = |room: &mut [u8]| room.iter_mut().zip(bytes).for_each(|(to, byte)| *to = byte & 0x7F);
+      engine.latin1(bytes.len(), plain)
     },
     Coding::Ucs2 => {
       let units: Vec<u16> = bytes
@@ -283,9 +258,15 @@ pub(crate) fn decoded<'c>(engine: Engine<'c>, bytes: &[u8], coding: Coding) -> R
         .collect();
       engine.units(&units)
     },
-    Coding::Hex => engine.text(hex_simd::encode_to_string(bytes, AsciiCase::Lower).as_bytes()),
-    Coding::Base64 => engine.text(base64_simd::STANDARD.encode_to_string(bytes).as_bytes()),
-    Coding::Base64Url => engine.text(base64_simd::URL_SAFE_NO_PAD.encode_to_string(bytes).as_bytes()),
+    Coding::Hex => engine.latin1(text_length(bytes, coding), |room| {
+      let _ = hex_simd::encode(bytes, room.as_out(), AsciiCase::Lower);
+    }),
+    Coding::Base64 => engine.latin1(text_length(bytes, coding), |room| {
+      let _ = base64_simd::STANDARD.encode(bytes, room.as_out());
+    }),
+    Coding::Base64Url => engine.latin1(text_length(bytes, coding), |room| {
+      let _ = base64_simd::URL_SAFE_NO_PAD.encode(bytes, room.as_out());
+    }),
   }
 }
 

@@ -36,13 +36,31 @@ impl Text {
     })
   }
 
-  pub fn len(&self) -> usize {
-    self.length
-  }
-
   pub fn bytes(&self) -> &[u8] {
     // SAFETY: that many bytes, until they are given back.
     unsafe { std::slice::from_raw_parts(self.start.cast(), self.length) }
+  }
+}
+
+/// As UTF-8, with `U+FFFD` for half a character.
+pub(crate) struct Utf8(Text);
+
+impl Utf8 {
+  /// What one of the engine's calls that write only UTF-8 gives.
+  pub fn new(raw: *mut qjs::JSContext, read: impl FnOnce(*mut qjs::size_t) -> *const std::ffi::c_char) -> Result<Self> {
+    Text::new(raw, read).map(Self)
+  }
+
+  /// `String(value).toWellFormed()`
+  pub fn of(value: Ref<'_, '_>) -> Result<Self> {
+    let raw = value.engine().raw();
+    // SAFETY: a live value of this context.
+    Self::new(raw, |length| unsafe { qjs::JS_ToUtf8Len(raw, length, value.raw()) })
+  }
+
+  pub fn text(&self) -> &str {
+    // SAFETY: the engine writes nothing but UTF-8 here.
+    unsafe { std::str::from_utf8_unchecked(self.0.bytes()) }
   }
 }
 

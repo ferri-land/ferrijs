@@ -708,7 +708,7 @@ const OUTPUT: &[(&str, i32, Native)] = &[
 fn write<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
   let (ctx, chunk) = (call.ctx(), call.arg(0));
   let bytes = if chunk.is_string() {
-    with_text(&chunk, <[u8]>::to_vec)?
+    with_text(&chunk, |text| text.as_bytes().to_vec())?
   } else {
     let bytes = match chunk.as_object() {
       Some(object) if object.contains_key("byteOffset")? => ObjectBytes::from_array_buffer(object)?,

@@ -246,7 +246,7 @@ fn trailing_junk(ctx: &Ctx<'_>) -> rquickjs::Error {
 /// Whatever there is to compress, as bytes.
 fn input<'js>(ctx: &Ctx<'js>, value: &Value<'js>, name: &str, expected: &str) -> Result<Vec<u8>> {
   if value.is_string() {
-    return crate::node::render::with_text(value, <[u8]>::to_vec);
+    return crate::node::render::with_text(value, |text| text.as_bytes().to_vec());
   }
   if let Some(bytes) = Ref::of(value).bytes() {
     return Ok(bytes.to_vec());

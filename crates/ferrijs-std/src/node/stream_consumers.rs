@@ -33,7 +33,7 @@ async fn collect<'js>(ctx: &Ctx<'js>, stream: Value<'js>, wanted: Wanted) -> Res
 
 fn add<'js>(ctx: &Ctx<'js>, chunk: &Value<'js>, wanted: Wanted, at: usize, all: &mut Vec<u8>) -> Result<()> {
   if chunk.is_string() {
-    return with_text(chunk, |text| all.extend_from_slice(text));
+    return with_text(chunk, |text| all.extend_from_slice(text.as_bytes()));
   }
   let refuse = |message: &str| coded(ctx, "TypeError", "ERR_INVALID_ARG_TYPE", message);
   if let Some(object) = chunk.as_object()

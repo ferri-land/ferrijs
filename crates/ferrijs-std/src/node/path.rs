@@ -431,7 +431,7 @@ impl JsStr {
     }
     let raw_ctx = ctx.as_raw().as_ptr();
     let mut len: qjs::size_t = 0;
-    let ptr = unsafe { qjs::JS_ToCStringLen2(raw_ctx, &raw mut len, value.as_raw(), false) };
+    let ptr = unsafe { qjs::JS_ToUtf8Len(raw_ctx, &raw mut len, value.as_raw()) };
     if ptr.is_null() {
       return Err(rquickjs::Error::Exception);
     }
@@ -442,9 +442,9 @@ impl JsStr {
     })
   }
 
-  fn as_str(&self) -> Cow<'_, str> {
-    let bytes = unsafe { std::slice::from_raw_parts(self.ptr.cast::<u8>(), self.len) };
-    String::from_utf8_lossy(bytes)
+  fn as_str(&self) -> &str {
+    // SAFETY: the engine writes nothing but UTF-8 with this call.
+    unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(self.ptr.cast::<u8>(), self.len)) }
   }
 }
 
@@ -583,7 +583,7 @@ unsafe extern "C" fn posix_join_cfunc(
       return qjs::JS_EXCEPTION;
     }
     let mut slen: qjs::size_t = 0;
-    let ptr = unsafe { qjs::JS_ToCStringLen2(raw_ctx, &raw mut slen, raw_val, false) };
+    let ptr = unsafe { qjs::JS_ToUtf8Len(raw_ctx, &raw mut slen, raw_val) };
     if ptr.is_null() {
       return qjs::JS_EXCEPTION;
     }
@@ -622,8 +622,8 @@ unsafe extern "C" fn posix_join_cfunc(
   } else {
     &stack_buf[..stack_len]
   };
-  let joined_str = String::from_utf8_lossy(joined_bytes);
-  let normalized = posix::normalize(&joined_str);
+  // SAFETY: whole texts of UTF-8 with slashes between them.
+  let normalized = posix::normalize(unsafe { std::str::from_utf8_unchecked(joined_bytes) });
   unsafe { qjs::JS_NewStringLen(raw_ctx, normalized.as_ptr().cast::<c_char>(), normalized.len() as _) }
 }
 
@@ -661,7 +661,7 @@ unsafe extern "C" fn posix_resolve_cfunc(
       return qjs::JS_EXCEPTION;
     }
     let mut slen: qjs::size_t = 0;
-    let ptr = unsafe { qjs::JS_ToCStringLen2(raw_ctx, &raw mut slen, raw_val, false) };
+    let ptr = unsafe { qjs::JS_ToUtf8Len(raw_ctx, &raw mut slen, raw_val) };
     if ptr.is_null() {
       return qjs::JS_EXCEPTION;
     }
@@ -679,19 +679,12 @@ unsafe extern "C" fn posix_resolve_cfunc(
   let cwd = cwd(&ctx);
   let pcwd = posix_cwd(&cwd);
   let resolved = if use_vec {
-    let cows: Vec<Cow<'_, str>> = vec_guards.iter().map(JsStr::as_str).collect();
-    let slices: Vec<&str> = cows.iter().map(Cow::as_ref).collect();
+    let slices: Vec<&str> = vec_guards.iter().map(JsStr::as_str).collect();
     posix::resolve_slices(&pcwd, &slices)
   } else {
-    let mut cows: [Cow<'_, str>; 8] = [const { Cow::Borrowed("") }; 8];
     let mut slices = [""; 8];
-    for i in 0..n {
-      if let Some(g) = &guards[i] {
-        cows[i] = g.as_str();
-      }
-    }
-    for i in 0..n {
-      slices[i] = cows[i].as_ref();
+    for (slot, guard) in slices.iter_mut().zip(guards.iter().flatten()) {
+      *slot = guard.as_str();
     }
     posix::resolve_slices(&pcwd, &slices[..n])
   };
@@ -762,8 +755,8 @@ fn flavour_object<'js>(ctx: &Ctx<'js>, flavour: Flavour) -> rquickjs::Result<Obj
         let js_str = JsStr::from_value(&ctx, &val, || Cow::Borrowed("path"))?;
         let path = js_str.as_str();
         Ok(match flavour {
-          Flavour::Posix => posix::normalize(&path),
-          Flavour::Win32 => win32::normalize(&path),
+          Flavour::Posix => posix::normalize(path),
+          Flavour::Win32 => win32::normalize(path),
         })
       },
     )?
@@ -778,8 +771,8 @@ fn flavour_object<'js>(ctx: &Ctx<'js>, flavour: Flavour) -> rquickjs::Result<Obj
         let js_str = JsStr::from_value(&ctx, &val, || Cow::Borrowed("path"))?;
         let path = js_str.as_str();
         Ok(match flavour {
-          Flavour::Posix => posix::is_absolute(&path),
-          Flavour::Win32 => win32::is_absolute(&path),
+          Flavour::Posix => posix::is_absolute(path),
+          Flavour::Win32 => win32::is_absolute(path),
         })
       },
     )?

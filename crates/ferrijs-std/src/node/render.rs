@@ -14,6 +14,7 @@ use rquickjs::function::This;
 use rquickjs::{Ctx, Function, JsLifetime, Object, Result, Value, qjs};
 
 use super::inspect::strip_ansi;
+use crate::utils::chars::{Text, Utf8};
 use crate::utils::raw::Ref;
 
 /// How deep a value is followed when a script asks for all of it. Every level
@@ -359,23 +360,15 @@ impl Drop for Keys<'_> {
   }
 }
 
-/// The bytes the engine gives for a string. A surrogate with no partner comes
-/// as the three bytes it would take, which is not UTF-8.
-#[allow(unsafe_code)]
-pub(crate) fn with_text<R>(value: &Value<'_>, read: impl FnOnce(&[u8]) -> R) -> Result<R> {
-  let raw = value.ctx().as_raw().as_ptr();
-  let mut length: qjs::size_t = 0;
-  // SAFETY: a live value; the buffer is freed once `read` is done with it.
-  unsafe {
-    let text = qjs::JS_ToCStringLen2(raw, &raw mut length, value.as_raw(), false);
-    if text.is_null() {
-      return Err(rquickjs::Error::Exception);
-    }
-    let bytes = std::slice::from_raw_parts(text.cast::<u8>(), usize::try_from(length).unwrap_or(0));
-    let answer = read(bytes);
-    qjs::JS_FreeCString(raw, text);
-    Ok(answer)
-  }
+/// The text of a string, with U+FFFD for a surrogate with no partner.
+pub(crate) fn with_text<R>(value: &Value<'_>, read: impl FnOnce(&str) -> R) -> Result<R> {
+  Utf8::of(Ref::of(value)).map(|text| read(text.text()))
+}
+
+/// [`with_text`] where a surrogate with no partner comes as the three bytes it would
+/// take, which is not UTF-8.
+pub(crate) fn with_halves<R>(value: &Value<'_>, read: impl FnOnce(&[u8]) -> R) -> Result<R> {
+  Text::of(Ref::of(value)).map(|text| read(text.bytes()))
 }
 
 fn hex(bytes: &[u8], most: usize) -> String {
@@ -416,7 +409,7 @@ pub(crate) fn show_buffer_bytes(ctx: &Ctx<'_>, most: f64) {
 }
 
 pub(crate) fn text_of(value: &Value<'_>) -> Result<String> {
-  with_text(value, |bytes| String::from_utf8_lossy(bytes).into_owned())
+  with_text(value, str::to_owned)
 }
 
 #[allow(unsafe_code)]
@@ -647,7 +640,7 @@ impl<'js> Printer<'js> {
   }
 
   fn string(&self, value: &Value<'js>) -> Result<String> {
-    with_text(value, |bytes| {
+    with_halves(value, |bytes| {
       let mut bytes = bytes;
       let mut trailer = String::new();
       if bytes.len() > self.options.max_string {
@@ -1512,7 +1505,7 @@ impl<'js> Printer<'js> {
       } else if is_identifier(&name) {
         name
       } else {
-        self.style(STRING, with_text(&key, quote)?)
+        self.style(STRING, with_halves(&key, quote)?)
       }
     };
     let name = if slot.enumerable { name } else { format!("[{name}]") };
