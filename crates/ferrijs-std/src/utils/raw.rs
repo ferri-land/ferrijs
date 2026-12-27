@@ -339,12 +339,14 @@ impl<'c> Engine<'c> {
   }
 }
 
+/// More than the levels between two looks at the stack take of it, in any build.
+const FRAMES: usize = 32 * 1024;
+
 /// How deep native code of ours has gone into a script's value, which may be
 /// nested deeper than any thread's stack goes.
 pub struct Stack<'c> {
   engine: Engine<'c>,
   level: usize,
-  probe: Option<Own<'c>>,
 }
 
 impl Engine<'_> {
@@ -365,11 +367,7 @@ impl<'c> Stack<'c> {
 
   #[must_use]
   pub fn new(engine: Engine<'c>) -> Self {
-    Self {
-      engine,
-      level: 0,
-      probe: None,
-    }
+    Self { engine, level: 0 }
   }
 
   /// Go a level deeper, or fail as the engine does where the realm's stack is
@@ -385,29 +383,13 @@ impl<'c> Stack<'c> {
   }
 
   #[inline(never)]
-  fn look(&mut self) -> Result<()> {
-    /// It does nothing. The engine looks at the stack before it calls one, as
-    /// it does not for one of [`super::native`]'s.
-    unsafe extern "C" fn nothing(
-      _: *mut qjs::JSContext,
-      _: qjs::JSValue,
-      _: std::ffi::c_int,
-      _: *mut qjs::JSValue,
-    ) -> qjs::JSValue {
-      qjs::JS_UNDEFINED
-    }
-    let engine = self.engine;
-    let probe = if let Some(probe) = self.probe.take() {
-      probe
+  fn look(&self) -> Result<()> {
+    // SAFETY: a live context, in which this leaves an error pending where it says no.
+    if unsafe { qjs::JS_CheckStack(self.engine.ctx, FRAMES as _) } {
+      Ok(())
     } else {
-      let kind = qjs::JSCFunctionEnum_JS_CFUNC_generic;
-      // SAFETY: a live context and a function of the kind it is said to be.
-      engine.own(unsafe { qjs::JS_NewCFunction2(engine.ctx, Some(nothing), c"".as_ptr(), 0, kind, 0) })?
-    };
-    let undefined = engine.undefined();
-    probe.by_ref().call(undefined.by_ref(), &[])?;
-    self.probe = Some(probe);
-    Ok(())
+      Err(Error::Exception)
+    }
   }
 
   pub fn leave(&mut self) {

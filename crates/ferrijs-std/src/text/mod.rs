@@ -1,6 +1,5 @@
 //! `TextEncoder`, `TextDecoder` and their stream forms.
 
-pub(crate) mod case;
 mod text_decoder;
 mod text_decoder_stream;
 mod text_encoder;

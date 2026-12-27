@@ -1,25 +1,13 @@
 //! Whether an object is one of a Rust class.
 
 use rquickjs::class::JsClass;
-use rquickjs::{Class, Value, qjs};
+use rquickjs::{Class, Value};
 
 /// `value` as an instance of `C`.
-///
-/// `Class::from_object` answers the same, but for anything else has the engine
-/// make a `TypeError`, message and all, which it then drops. That is no way to
-/// ask on a path where the answer is mostly no: a plain object, which is most of
-/// them, is known by its class number alone.
-#[allow(unsafe_code)]
+#[inline]
 #[must_use]
 pub fn instance<'js, C: JsClass<'js>>(value: &Value<'js>) -> Option<Class<'js, C>> {
-  /// `JS_CLASS_OBJECT`, "must be first" in the engine's own list.
-  const PLAIN: qjs::JSClassID = 1;
-  let object = value.as_object()?;
-  // SAFETY: a live object, of which one number is read.
-  if unsafe { qjs::JS_GetClassID(value.as_raw()) } == PLAIN {
-    return None;
-  }
-  Class::from_object(object)
+  Class::from_object(value.as_object()?)
 }
 
 #[cfg(test)]

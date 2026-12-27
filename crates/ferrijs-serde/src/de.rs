@@ -65,6 +65,9 @@ pub struct Deserializer<'js> {
 /// thread's stack the process is gone.
 const DEEPEST: usize = 512;
 
+/// More than eight levels of a walk take of the stack, in any build.
+const FRAMES: usize = 32 * 1024;
+
 /// Whether a walk may go into a value `level` deep, with a `RangeError` pending
 /// where not. It asks the engine now and then how much of the stack is left.
 ///
@@ -73,15 +76,6 @@ const DEEPEST: usize = 512;
 /// `raw` is a live context, on the thread that may use it.
 #[must_use]
 pub unsafe fn may_enter(raw: *mut qjs::JSContext, level: usize) -> bool {
-  /// It does nothing. The engine looks at the stack before it calls one.
-  unsafe extern "C" fn nothing(
-    _: *mut qjs::JSContext,
-    _: qjs::JSValue,
-    _: core::ffi::c_int,
-    _: *mut qjs::JSValue,
-  ) -> qjs::JSValue {
-    qjs::JS_UNDEFINED
-  }
   if level >= DEEPEST {
     // SAFETY: the caller's context, and a message that needs no arguments.
     unsafe { qjs::JS_ThrowRangeError(raw, c"value is nested too deep".as_ptr()) };
@@ -90,15 +84,8 @@ pub unsafe fn may_enter(raw: *mut qjs::JSContext, level: usize) -> bool {
   if level % 8 != 7 {
     return true;
   }
-  // SAFETY: a live context, and a function of the kind it is said to be, which
-  // is let go of again. What it answers needs no freeing.
-  unsafe {
-    let kind = qjs::JSCFunctionEnum_JS_CFUNC_generic;
-    let probe = qjs::JS_NewCFunction2(raw, Some(nothing), c"".as_ptr(), 0, kind, 0);
-    let answer = qjs::JS_Call(raw, probe, qjs::JS_UNDEFINED, 0, core::ptr::null_mut());
-    qjs::JS_FreeValue(raw, probe);
-    !qjs::JS_IsException(answer)
-  }
+  // SAFETY: a live context.
+  unsafe { qjs::JS_CheckStack(raw, FRAMES as _) }
 }
 
 impl<'js> Deserializer<'js> {
