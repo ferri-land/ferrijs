@@ -233,8 +233,12 @@ impl Param {
     }
   }
 
-  fn pass(&self, at: &Ident) -> TokenStream {
-    let value = if self.is_this { quote!(#at.0) } else { quote!(#at) };
+  fn pass(&self, at: &Ident, is_async: bool) -> TokenStream {
+    let value = if self.is_this && (is_async || matches!(self.lent, Lent::Value)) {
+      quote!(#at.0)
+    } else {
+      quote!(#at)
+    };
     match self.lent {
       Lent::Value => value,
       Lent::Borrowed => quote!(&*#value),
@@ -346,10 +350,19 @@ impl Method {
         quote!(#is_mutable #at)
       })
       .collect();
-    let pass = params.iter().zip(&at).map(|(param, at)| param.pass(at));
+    let pass = params.iter().zip(&at).map(|(param, at)| param.pass(at, self.is_async));
+    // What takes its time outlives the call, and so needs a reference of its own to `self`.
+    let take = params.iter().zip(&types).zip(names).map(|((param, ty), name)| {
+      let class = with_self(param.ty.clone(), this);
+      match param.lent {
+        Lent::Borrowed if param.is_this && !self.is_async => quote!(from.this::<#class>()),
+        Lent::Mutable if param.is_this && !self.is_async => quote!(from.this_mut::<#class>()),
+        _ => quote!((&&Argument::<#ty>::new()).take(&mut from, #name)),
+      }
+    });
     let read = quote! {
       let mut from = Arguments::new(params, &needs)?;
-      #(let #bind = (&&Argument::<#types>::new()).take(&mut from, #names)?;)*
+      #(let #bind = #take?;)*
     };
     let body = if self.is_async {
       quote! {

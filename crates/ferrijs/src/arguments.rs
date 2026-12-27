@@ -4,8 +4,9 @@
 
 use std::marker::PhantomData;
 
+use rquickjs::class::{Borrow, BorrowMut, JsCell, JsClass};
 use rquickjs::function::{FromParam, Opt, ParamRequirement, Params, ParamsAccessor};
-use rquickjs::{Ctx, Error, FromJs, IntoJs, Promise, Result, Value};
+use rquickjs::{Class, Ctx, Error, FromJs, IntoJs, Promise, Result, Value};
 
 use crate::value::type_error;
 
@@ -29,6 +30,46 @@ impl<'a, 'js> Arguments<'a, 'js> {
       left: params.access(),
       given,
     })
+  }
+
+  /// What `&self` is: the object that the method was called on, which the call keeps.
+  ///
+  /// # Errors
+  ///
+  /// When it is no `C`, or one that is being changed.
+  #[inline]
+  pub fn this<C>(&self) -> Result<Borrow<'a, 'js, C>>
+  where
+    'js: 'a,
+    C: JsClass<'js> + 'a,
+  {
+    self.cell::<C>()?.try_borrow().map_err(Error::ClassBorrow)
+  }
+
+  /// [`Self::this`] for `&mut self`.
+  ///
+  /// # Errors
+  ///
+  /// When it is no `C`, or one that is in use.
+  #[inline]
+  pub fn this_mut<C>(&self) -> Result<BorrowMut<'a, 'js, C>>
+  where
+    'js: 'a,
+    C: JsClass<'js> + 'a,
+  {
+    self.cell::<C>()?.try_borrow_mut().map_err(Error::ClassBorrow)
+  }
+
+  #[inline]
+  fn cell<C>(&self) -> Result<&'a JsCell<'js, C>>
+  where
+    'js: 'a,
+    C: JsClass<'js> + 'a,
+  {
+    // SAFETY: whoever makes the call keeps `this` until it returns.
+    #[allow(unsafe_code)]
+    let cell = unsafe { Class::<C>::cell_of(self.left.this_raw()) };
+    cell.ok_or_else(|| Error::new_from_js(self.left.this().type_name(), C::NAME))
   }
 
   fn next(&mut self) -> Value<'js> {

@@ -29,6 +29,76 @@ use std::time::Instant;
 
 use ferrijs::{ConsoleOptions, RunOptions, Runtime, ShardedRuntime, VmCluster};
 
+/// What a host has a script call: a class with a method, a getter and one that takes its
+/// time, as those of a page or a request.
+#[ferrijs::class]
+struct Probe {
+  name: String,
+  count: i32,
+}
+
+#[ferrijs::methods]
+impl Probe {
+  #[js(constructor)]
+  fn new(name: String) -> Self {
+    Self { name, count: 0 }
+  }
+
+  fn add(&mut self, more: i32) -> i32 {
+    self.count = self.count.wrapping_add(more);
+    self.count
+  }
+
+  #[js(get)]
+  fn name(&self) -> String {
+    self.name.clone()
+  }
+
+  fn both(&self, text: String, more: ferrijs::js::Opt<f64>) -> usize {
+    text.len() + usize::from(more.0.is_some())
+  }
+
+  async fn later(&self, value: f64) -> ferrijs::js::Result<f64> {
+    std::future::ready(Ok(value)).await
+  }
+
+  async fn parked(&self, value: f64) -> ferrijs::js::Result<f64> {
+    tokio::task::yield_now().await;
+    Ok(value)
+  }
+
+  fn site(&self, stack: ferrijs::js::CallStack) -> usize {
+    stack.0.len()
+  }
+}
+
+struct Handler(ferrijs::host::Saved<ferrijs::js::Function<'static>>);
+
+fn keep_handler(ctx: &ferrijs::js::Ctx<'_>) {
+  let source = "(async (request) => ({ id: request.add(1), name: request.name, ok: true }))";
+  let handler: ferrijs::js::Function<'_> = ctx.eval(source).expect("a function");
+  ferrijs::host::set(ctx, Handler(ferrijs::host::Saved::save(ctx, handler)));
+}
+
+#[allow(clippy::future_not_send)] // Polled on the realm's own loop.
+async fn answer(ctx: ferrijs::js::Ctx<'_>) -> Result<String, ferrijs::ScriptError> {
+  let request = Probe {
+    name: "widget".to_owned(),
+    count: 1,
+  };
+  let request = ferrijs::js::Class::instance(ctx.clone(), request).expect("an instance");
+  let handler = ferrijs::host::with(&ctx, |handler: &mut Handler| handler.0.clone()).expect("kept");
+  let handler = handler.restore(&ctx).expect("a function");
+  let pending: ferrijs::js::Value<'_> = handler.call((request,)).expect("a promise");
+  let answer = ferrijs::value::settle(&ctx, pending).await?;
+  let text = ctx.json_stringify(answer).expect("text").expect("an object");
+  Ok(text.to_string().expect("text"))
+}
+
+fn install_probe(ctx: &ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<()> {
+  ferrijs::js::Class::<Probe>::define(&ctx.globals())
+}
+
 fn usage() -> ! {
   eprintln!(
     "usage: profile <workload> [iterations] [--threads N]\n\
@@ -85,6 +155,7 @@ async fn run(workload: String, iters: u64) {
     }
     let realm = Runtime::builder()
       .permissions(permissions)
+      .extension(ferrijs::FnExtension::new("probe", install_probe))
       .build()
       .await
       .expect("realm");
@@ -349,6 +420,14 @@ async fn run(workload: String, iters: u64) {
           black_box(r.is_ok());
         }
       },
+      // A request to a handler that the script left, as a server has it.
+      "handler" => {
+        realm.with_sync(keep_handler).await.expect("kept");
+        for _ in 0..iters {
+          let body: ferrijs::RunBody<String> = Box::new(|ctx| Box::pin(answer(ctx)));
+          black_box(realm.run(RunOptions::default(), body).await.is_ok());
+        }
+      },
       other => {
         let source = match other {
           "path_join" => {
@@ -382,6 +461,21 @@ async fn run(workload: String, iters: u64) {
           "timers" => {
             "let n = 0; for (let i = 0; i < 2000; i++) await new Promise(r => setTimeout(() => { n++; r(); }, 0)); return n"
           },
+          "bind_new" => "let n = 0; for (let i = 0; i < 1000; i++) n += new Probe('a') ? 1 : 0; return n",
+          "bind_call" => "const p = new Probe('a'); let n = 0; for (let i = 0; i < 1000; i++) n += p.add(1); return n",
+          "bind_get" => {
+            "const p = new Probe('a'); let n = 0; for (let i = 0; i < 1000; i++) n += p.name.length; return n"
+          },
+          "bind_text" => {
+            "const p = new Probe('a'); let n = 0; for (let i = 0; i < 1000; i++) n += p.both('hello', 1); return n"
+          },
+          "bind_async" => {
+            "const p = new Probe('a'); let n = 0; for (let i = 0; i < 1000; i++) n += await p.later(i); return n"
+          },
+          "bind_park" => {
+            "const p = new Probe('a'); let n = 0; for (let i = 0; i < 1000; i++) n += await p.parked(i); return n"
+          },
+          "bind_site" => "const p = new Probe('a'); let n = 0; for (let i = 0; i < 1000; i++) n += p.site(); return n",
           "json_in" | "json_out" => "return args[0]",
           raw => raw,
         };
