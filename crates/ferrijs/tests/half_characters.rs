@@ -24,7 +24,7 @@ async fn half_a_character_is_text_like_any_other() {
         await new Response(half).text(),
         await text(Readable.from([half])),
         new DOMException(half).message,
-        require('node:path').join(half, 'x'),
+        require('node:path').posix.join(half, 'x'),
         require('node:util').toUSVString(half),
         require('node:zlib').gunzipSync(require('node:zlib').gzipSync(half)).toString(),
         Buffer.from(half).toString(),
