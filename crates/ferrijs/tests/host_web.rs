@@ -49,8 +49,18 @@ fn install(ctx: &Ctx<'_>) -> Result<()> {
       ("content-type".into(), "application/json".into()),
       ("x-id".into(), "7".into()),
     ],
-    body: r#"{"n":1}"#.into(),
+    body: Some(r#"{"n":1}"#.into()),
   };
+  let without = Request {
+    body: None,
+    ..request.clone()
+  };
+  let empty = Request {
+    body: Some("".into()),
+    ..request.clone()
+  };
+  globals.set("without", without)?;
+  globals.set("empty", empty)?;
   globals.set("received", request)?;
   globals.set("sent", Function::new(ctx.clone(), ferrijs::js::Async(sent))?)?;
   globals.set(
@@ -103,6 +113,13 @@ async fn a_received_request_is_one_like_any_other() {
     run(Runtime::builder().without_fetch(), source).await,
     expected("undefined")
   );
+}
+
+/// As the standard has it: no body is `null`, and one of no bytes is a stream.
+#[tokio::test]
+async fn a_request_without_a_body_differs_from_an_empty_one() {
+  let source = "return [without.body, await without.text(), empty.body instanceof ReadableStream, await empty.text()]";
+  assert_eq!(run(Runtime::builder(), source).await, json!([null, "", true, ""]));
 }
 
 #[tokio::test]

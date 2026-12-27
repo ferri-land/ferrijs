@@ -65,7 +65,8 @@ pub struct Request {
   pub method: String,
   pub url: String,
   pub headers: Vec<(String, String)>,
-  pub body: bytes::Bytes,
+  /// `None` for one that came without, whose `body` a script sees as `null`.
+  pub body: Option<bytes::Bytes>,
 }
 
 impl<'js> IntoJs<'js> for Request {

@@ -268,17 +268,16 @@ impl<'js> FetchRequestJs<'js> {
   }
 
   /// One that somebody sent.
-  pub(crate) fn received(method: String, url: String, headers: Vec<(String, String)>, body: bytes::Bytes) -> Self {
-    // One with neither a length nor a body has none.
-    let body = if body.is_empty() && matches!(method.as_str(), "GET" | "HEAD") {
-      Body::default()
-    } else {
-      Body::of_bytes(body)
-    };
+  pub(crate) fn received(
+    method: String,
+    url: String,
+    headers: Vec<(String, String)>,
+    body: Option<bytes::Bytes>,
+  ) -> Self {
     Self {
       method,
       headers: Held::new(combined(headers)),
-      body,
+      body: body.map_or_else(Body::default, Body::of_bytes),
       ..Self::plain(url)
     }
   }
