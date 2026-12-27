@@ -74,10 +74,8 @@ pub(crate) fn is_busy(ctx: &Ctx<'_>) -> bool {
 
 /// Tell the runs that wait what they wait for. The loop asks once per pass, and its last pass
 /// in a turn is one in which nothing else moved.
+#[cold]
 fn tell_idle(ctx: &Ctx<'_>, waiting: &mut Vec<Waiting>, turns: &TimeoutState) {
-  if waiting.is_empty() {
-    return;
-  }
   let is_idle = !is_busy(ctx);
   let is_halted = turns.timed_out.load(Ordering::Relaxed) || turns.expired();
   for one in waiting.extract_if(.., |one| {
@@ -482,7 +480,9 @@ pub(crate) async fn drive_vm_loop(
               return Poll::Ready(());
             }
           }
-          tell_idle(&ctx, &mut waiting, &turns);
+          if !waiting.is_empty() {
+            tell_idle(&ctx, &mut waiting, &turns);
+          }
           std::pin::Pin::new(&mut shutdown_rx).poll(cx).map(|_| ())
         }) => break,
       }

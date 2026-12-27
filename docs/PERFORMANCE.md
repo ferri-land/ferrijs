@@ -344,3 +344,44 @@ A test without hooks is one job of its realm's loop. `testInfo` has its methods 
 prototype. Workers take from the queue without a lock: they spun on it for a sixth of
 their time. Ids are hashed where the tests run, and not by the one task that collects
 their results. The tree of tests is made only for a reporter that reads it.
+
+## The engine as our own, 2026-12-27
+
+Instructions retired per iteration on an Apple Silicon Mac, one thread, release build
+with full LTO, best of three. "Before" is 0.14.0 on the published engine, "after" the
+same workload on the patched one. Repeated runs differ by one or two percent.
+Instructions are not time: for these workloads neither wall time nor memory per realm
+was measured.
+
+| Workload | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| Empty run | 5,964 | 6,023 | +1.0% |
+| Empty VM job | 3,842 | 3,854 | +0.3% |
+| Cached script, one number | 8,889 | 8,840 | −0.6% |
+| Build the default realm | 1,719,033 | 1,283,600 | −25.3% |
+| `JSON.parse`, 1,000 rows | 7,236,311 | 3,134,158 | −56.7% |
+| `JSON.stringify`, 1,000 rows | 6,685,796 | 3,133,585 | −53.1% |
+| JSON from Rust to a script | 3,126,534 | 1,369,526 | −56.2% |
+| JSON from a script to Rust | 8,108,900 | 6,378,256 | −21.3% |
+| 1,000 short-lived objects | 3,500,843 | 1,677,262 | −52.1% |
+| 1,000 awaits | 5,332,221 | 1,576,580 | −70.4% |
+| 1,000 `then`s | 7,121,034 | 3,082,971 | −56.7% |
+| 1,000 awaits in an `AsyncLocalStorage` | 9,120,427 | 2,571,012 | −71.8% |
+| 20,000 calls | 9,755,319 | 8,310,473 | −14.8% |
+| 2,000 closures | 4,992,663 | 3,049,905 | −38.9% |
+| 50 `Response.json` round trips | 1,140,850 | 644,823 | −43.5% |
+| 100 reads of a `ReadableStream` | 1,099,693 | 652,676 | −40.6% |
+| 100 writes to a `WritableStream` | 875,757 | 476,785 | −45.6% |
+| `structuredClone` of a `Map` of 100, ten times | 2,776,806 | 666,123 | −76.0% |
+| `isDeepStrictEqual` of two such `Map`s, 20 times | 11,174,831 | 1,163,756 | −89.6% |
+| 200 `EventEmitter`s, two events each | 4,400,828 | 3,471,843 | −21.1% |
+| 500 small `Buffer`s | 3,031,582 | 2,744,281 | −9.5% |
+
+What a realm costs to enter did not change. What changed is what scripts do inside:
+objects are built along shapes that are known, an `await` and a promise that Rust
+settles have no function objects, `JSON.parse` and `JSON.stringify` are the engine's
+with their text written in one pass, a global that is put off costs its name alone, and
+a `Map` or a `Set` is read from its records.
+
+A run that waits until its realm is idle is told so by the realm's loop. With a timer of
+5 ms left behind it took 7.7 ms a run when it asked between sleeps, and takes 6.8 ms.
