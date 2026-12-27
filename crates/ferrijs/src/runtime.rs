@@ -857,6 +857,38 @@ impl Drop for RunGuard<'_> {
   }
 }
 
+/// A run that is handed to a task when it is dropped before its end.
+struct ToEnd<F: Future<Output: Send> + Send + 'static> {
+  run: Option<Pin<Box<F>>>,
+  has_begun: bool,
+}
+
+impl<F: Future<Output: Send> + Send + 'static> Future for ToEnd<F> {
+  type Output = F::Output;
+
+  fn poll(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<F::Output> {
+    self.has_begun = true;
+    // As a fused future is once it has answered.
+    let Some(run) = self.run.as_mut() else {
+      return std::task::Poll::Pending;
+    };
+    let done = std::task::ready!(run.as_mut().poll(cx));
+    self.run = None;
+    std::task::Poll::Ready(done)
+  }
+}
+
+impl<F: Future<Output: Send> + Send + 'static> Drop for ToEnd<F> {
+  fn drop(&mut self) {
+    if self.has_begun
+      && let Some(run) = self.run.take()
+      && let Ok(tokio) = tokio::runtime::Handle::try_current()
+    {
+      tokio.spawn(run);
+    }
+  }
+}
+
 impl std::fmt::Debug for Runtime {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     f.debug_struct("Runtime")
@@ -1608,6 +1640,25 @@ impl Runtime {
     };
     guard.settle();
     self.finish(outcome, started, console.as_deref(), timeout)
+  }
+
+  /// [`run`](Self::run) for a caller that may stop waiting, as one that answers a client
+  /// that can hang up.
+  ///
+  /// A run whose future is dropped poisons the realm, for what it left behind cannot be
+  /// told. This one goes on without its caller, inside the same limits, and nobody has its
+  /// answer. Until then it costs no task of its own.
+  ///
+  /// Dropped outside a Tokio runtime there is nothing to go on in, and it is as `run` is.
+  pub fn run_to_end<T: Send + 'static>(
+    self: Arc<Self>,
+    options: RunOptions,
+    body: RunBody<T>,
+  ) -> impl Future<Output = Run<T>> + Send + 'static {
+    ToEnd {
+      run: Some(Box::pin(async move { self.run(options, body).await })),
+      has_begun: false,
+    }
   }
 
   /// Drive a run that is asked to stop before it is made to.

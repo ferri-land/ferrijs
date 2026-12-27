@@ -210,6 +210,8 @@ impl Closing {
 - `Bytes` goes out without a copy, and comes in from any buffer or view.
 - `CallSite` and `CallStack`, taken as parameters, are where the script called
   from, in its original source.
+- `Called` is the name of the method and the stack that led to it, for an error
+  that is thrown once neither runs anymore. It costs a third of an `Error`.
 
 `globals.class::<T>()` lets scripts construct one. `Class::instance` makes one
 to hand out, and `host::object_for(ctx, key, make)` hands out the same object

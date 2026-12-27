@@ -5,7 +5,8 @@ use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
 use ferrijs::js::{
-  Bytes, CallSignal, CallSite, CallStack, Class, Coerced, Ctx, Error, Function, Opt, Options, Result, This, Value,
+  Bytes, CallSignal, CallSite, CallStack, Called, Class, Coerced, Ctx, Error, Function, Opt, Options, Result, This,
+  Value,
 };
 use ferrijs::{FnExtension, RunOptions, Runtime};
 use serde_json::json;
@@ -94,6 +95,11 @@ impl<'js> PageJs<'js> {
     tokio::task::yield_now().await;
     let at = site.position().expect("a place");
     format!("{tag} {}:{} {}", at.file, at.line, stack.0.len())
+  }
+
+  pub async fn called(&self, called: Called) -> String {
+    tokio::task::yield_now().await;
+    format!("{}\n{}", called.name(), called.stack)
   }
 
   pub fn reversed(&self, bytes: Bytes) -> Bytes {
@@ -395,6 +401,36 @@ async fn bytes_and_the_place_of_a_call_are_parameters() {
     .await;
   let out = run.result.unwrap_or_else(|error| panic!("{error}"));
   assert_eq!(out, json!(["at place.mjs:2 2", true, [3, 2, 1], [98, 97]]));
+}
+
+/// What a method is told of the call is what an `Error` made there says, and no getter
+/// or class of the script's is asked for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_was_called_and_from_where() {
+  let realm = Runtime::builder()
+    .extension(FnExtension::new("classes", install))
+    .build()
+    .await
+    .expect("a realm");
+  let source = "const page = new Page('p');
+    const by = (call) => [1].map(function each() { return call(); })[0];
+    const outer = async () => { await null; return [await by(() => page.called()), by(() => new Error('').stack)]; };
+    const plain = page.called.call(page);
+    export default [...await outer(), (await plain).split('\\n')[0]];";
+  let run = realm
+    .eval_module_source("called.mjs", source, &[], RunOptions::default())
+    .await;
+  let out = run.result.unwrap_or_else(|error| panic!("{error}"));
+  let line = |text: &serde_json::Value| -> Vec<String> {
+    let lines = text.as_str().expect("text").lines();
+    let without_column = |line: &str| line.rsplit_once(':').map_or(line, |(place, _)| place).to_owned();
+    lines.skip(1).map(without_column).collect()
+  };
+  let (told, error) = (line(&out[0]), line(&out[1]));
+  assert_eq!(told, error);
+  assert_eq!(told[2], "    at map (native)");
+  assert_eq!(told[4], "    at outer (called.mjs:3");
+  assert_eq!(out[2], json!("Page.called"));
 }
 
 /// Adds what it declares, and says in `built` when each is made.

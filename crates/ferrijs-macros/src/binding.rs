@@ -468,20 +468,19 @@ impl<'a> Accessor<'a> {
 
   fn define(&self, engine: &TokenStream, on: &TokenStream) -> TokenStream {
     let name = &self.name;
-    let made = match (self.get, self.set) {
-      (Some(get), Some(set)) => {
-        let (get, set) = (&get.carrier, &set.carrier);
-        quote!(Accessor::new(#get, #set))
-      },
-      (Some(get), None) => {
-        let get = &get.carrier;
-        quote!(Accessor::new_get(#get))
-      },
-      (None, set) => {
-        let set = set.map(|set| &set.carrier);
-        quote!(Accessor::new_set(#set))
-      },
+    let called = called(name);
+    let function = |method: Option<&Method>, kind: &str| {
+      let Some(method) = method else {
+        return quote!(::core::option::Option::None);
+      };
+      let (carrier, shown) = (&method.carrier, format!("{kind} {called}"));
+      quote! {
+        ::core::option::Option::Some(
+          #engine::Function::new_named(#on.ctx().clone(), #shown, #carrier::needs().min(), #carrier)?
+        )
+      }
     };
+    let (get, set) = (function(self.get, "get"), function(self.set, "set"));
     let said = |of: fn(&Said) -> Option<bool>| {
       let mut both = [self.get, self.set].into_iter().flatten();
       both.find_map(|method| of(&method.said)).unwrap_or(false)
@@ -492,19 +491,37 @@ impl<'a> Accessor<'a> {
     let conditions = conditions.into_iter().flatten();
     quote! {
       #(#conditions)*
-      #on.prop(#name, #engine::object::#made #configurable #enumerable)?;
+      #on.prop(#name, #engine::object::AccessorFunctions::new(#get, #set) #configurable #enumerable)?;
     }
+  }
+}
+
+/// The `name` of a function that is the property `shown`: `[Symbol.iterator]` for that of
+/// `PredefinedAtom::SymbolIterator`.
+fn called(shown: &TokenStream) -> String {
+  if let Ok(name) = syn::parse2::<syn::LitStr>(shown.clone()) {
+    return name.value();
+  }
+  let last = shown
+    .clone()
+    .into_iter()
+    .last()
+    .map_or_else(String::new, |last| last.to_string());
+  match last.strip_prefix("Symbol") {
+    Some(symbol) if !symbol.is_empty() => format!("[Symbol.{}]", symbol.to_case(Case::Camel)),
+    _ => String::new(),
   }
 }
 
 fn define(method: &Method, engine: &TokenStream, on: &TokenStream, case: Option<Case<'static>>) -> TokenStream {
   let (name, carrier, flags, conditions) = (method.shown(case), &method.carrier, method.flags(), &method.conditions);
+  let called = called(&name);
   quote! {
     #(#conditions)*
     #on.prop(
       #name,
       #engine::object::Property::from(
-        #engine::Function::new(#on.ctx().clone(), #carrier)?.with_length(#carrier::needs().min())?
+        #engine::Function::new_named(#on.ctx().clone(), #called, #carrier::needs().min(), #carrier)?
       ) #flags,
     )?;
   }

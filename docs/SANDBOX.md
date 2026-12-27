@@ -143,6 +143,8 @@ that awaited them, so the host must replace a cancelled realm. Dropping
 a raw `VmHandle::with` caller cancels its queued or parked job on the VM
 owner; it does not revoke JavaScript work or native side effects already
 started. Raw VM access remains a trusted host interface.
+`Runtime::run_to_end` is for a caller that may leave: dropped, it finishes on
+a task, inside the same limits, and the realm stays good.
 
 `Builder::vm_capacity` bounds queued plus active host jobs (1024 by
 default). Excess submissions fail immediately with `VM job capacity

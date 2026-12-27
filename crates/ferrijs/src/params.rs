@@ -1,7 +1,7 @@
 //! What a function of the host can take beside plain values.
 
 use rquickjs::function::{FromParam, ParamRequirement, ParamsAccessor};
-use rquickjs::{Ctx, FromJs, IntoJs, Result, Value};
+use rquickjs::{Ctx, FromJs, IntoJs, Result, Value, qjs};
 use serde::de::DeserializeOwned;
 
 use crate::source_map::{Position, capture_frames, remap};
@@ -115,6 +115,83 @@ macro_rules! of_the_call {
   };
 }
 of_the_call!(CallSite, CallStack);
+
+/// What is called, and the stack that led to it as an `Error` has it.
+///
+/// For a method that takes its time: an error it ends with has no script on the
+/// engine's stack anymore to be told by.
+///
+/// ```ignore
+/// pub async fn goto(&self, called: Called, url: String) -> Result<()> {
+///   self.page.goto(url).await.map_err(|error| tell(&called.name(), error, &called.stack))
+/// }
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Called {
+  /// The class of the host's that the method is one of.
+  pub class: Option<&'static str>,
+  pub method: String,
+  /// A line for each caller, `    at name (file:line:column)`, by the bundle that ran.
+  /// [`remap_stack`](crate::source_map::remap_stack) has them in what the author wrote.
+  pub stack: String,
+}
+
+impl Called {
+  /// As many callers as Node tells of by default.
+  const CALLERS: std::ffi::c_int = 10;
+
+  /// `Page.goto`, or `goto` for a function that is no method of a class.
+  #[must_use]
+  pub fn name(&self) -> String {
+    match self.class {
+      Some(class) => format!("{class}.{}", self.method),
+      None => self.method.clone(),
+    }
+  }
+}
+
+impl<'js> FromParam<'js> for Called {
+  fn param_requirement() -> ParamRequirement {
+    ParamRequirement::none()
+  }
+
+  #[allow(unsafe_code)]
+  fn from_param<'a>(params: &mut ParamsAccessor<'a, 'js>) -> Result<Self> {
+    let ctx = params.ctx();
+    let raw = ctx.as_raw().as_ptr();
+    let text = |start: *const std::ffi::c_char, length: usize| {
+      // SAFETY: as the engine wrote it, that many bytes.
+      let bytes = unsafe { std::slice::from_raw_parts(start.cast::<u8>(), length) };
+      std::str::from_utf8(bytes).map_or_else(|_| String::from_utf8_lossy(bytes).into_owned(), str::to_owned)
+    };
+    // SAFETY: a live context, whose current function is the one these are the arguments
+    // of. Both texts are given back once they are copied.
+    let (method, stack) = unsafe {
+      let name = qjs::JS_GetFunctionName(raw, qjs::JS_GetCurrentFunction(raw));
+      let method = if name.is_null() {
+        String::new()
+      } else {
+        let method = text(name, std::ffi::CStr::from_ptr(name).count_bytes());
+        qjs::JS_FreeCString(raw, name);
+        method
+      };
+      let mut length = 0;
+      let start = qjs::JS_GetStackText(raw, 1, Self::CALLERS, &raw mut length);
+      if start.is_null() {
+        return Err(rquickjs::Error::Exception);
+      }
+      #[allow(clippy::cast_possible_truncation)] // It is in memory.
+      let stack = text(start, length as usize);
+      qjs::js_free(raw, start.cast());
+      (method, stack)
+    };
+    Ok(Self {
+      class: params.this().class_name(),
+      method,
+      stack,
+    })
+  }
+}
 
 /// Bytes, which a script has as a `Uint8Array`.
 ///

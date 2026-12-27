@@ -43,7 +43,7 @@
 //! ```
 
 /// What it can take beside values.
-pub use crate::params::{Bytes, CallSite, CallStack, Options, Pattern, RegExp};
+pub use crate::params::{Bytes, CallSite, CallStack, Called, Options, Pattern, RegExp};
 pub use crate::source_map::Position;
 /// `result.or_throw(&ctx)?` for a failure of the host's own.
 pub use crate::value::OrThrow;

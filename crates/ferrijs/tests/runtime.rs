@@ -4,9 +4,9 @@
 //! must not continue poisons the realm.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use ferrijs::{Limits, ModulePolicy, Permissions, RealmOptions, RunOptions, Runtime, ScriptErrorKind};
+use ferrijs::{JsResultExt, Limits, ModulePolicy, Permissions, RealmOptions, RunOptions, Runtime, ScriptErrorKind};
 
 async fn plain() -> Runtime {
   Runtime::builder().build().await.expect("runtime")
@@ -238,6 +238,37 @@ async fn a_dropped_run_of_a_realm_without_a_budget_still_poisons_it() {
   .await;
   assert!(dropped.is_err(), "the run never settles on its own");
   assert!(rt.poisoned());
+}
+
+#[tokio::test]
+async fn a_run_to_its_end_goes_on_without_its_caller() {
+  let rt = Arc::new(unbounded().await);
+  let run = |source: &'static str| {
+    let options = RunOptions {
+      timeout: Some(Duration::from_secs(5)),
+      ..RunOptions::default()
+    };
+    let body: ferrijs::RunBody<bool> = Box::new(move |ctx| {
+      Box::pin(async move {
+        let begun: ferrijs::js::MaybePromise<'_> = ctx.eval(source).or_script_error(&ctx)?;
+        begun.into_future::<bool>().await.or_script_error(&ctx)
+      })
+    });
+    Arc::clone(&rt).run_to_end(options, body)
+  };
+  let script = "(async () => { await new Promise((go) => setTimeout(go, 60)); return globalThis.isDone = true; })()";
+  drop(run("globalThis.isDone = true"));
+  let left = tokio::time::timeout(Duration::from_millis(10), run(script)).await;
+  assert!(left.is_err(), "it takes longer");
+  assert!(!rt.poisoned());
+  let seen = run("globalThis.isDone === true").await;
+  assert!(!seen.result.expect("a run"), "what never began does not");
+  let end = Instant::now() + Duration::from_secs(5);
+  while !run("globalThis.isDone === true").await.result.expect("a run") {
+    assert!(Instant::now() < end, "it did not go on");
+    tokio::time::sleep(Duration::from_millis(5)).await;
+  }
+  assert!(!rt.poisoned());
 }
 
 #[tokio::test]

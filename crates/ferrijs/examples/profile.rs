@@ -67,6 +67,10 @@ impl Probe {
     Ok(value)
   }
 
+  fn called(&self, called: ferrijs::js::Called) -> usize {
+    called.stack.len() + called.method.len()
+  }
+
   fn site(&self, stack: ferrijs::js::CallStack) -> usize {
     stack.0.len()
   }
@@ -476,6 +480,12 @@ async fn run(workload: String, iters: u64) {
             "const p = new Probe('a'); let n = 0; for (let i = 0; i < 1000; i++) n += await p.parked(i); return n"
           },
           "bind_site" => "const p = new Probe('a'); let n = 0; for (let i = 0; i < 1000; i++) n += p.site(); return n",
+          "bind_called" => {
+            "const p = new Probe('a'); let n = 0; for (let i = 0; i < 1000; i++) n += p.called(); return n"
+          },
+          "bind_error" => {
+            "const p = new Probe('a'); let n = 0; for (let i = 0; i < 1000; i++) n += new Error('').stack.length; return n"
+          },
           "json_in" | "json_out" => "return args[0]",
           raw => raw,
         };
