@@ -375,7 +375,19 @@ was measured.
 | `structuredClone` of a `Map` of 100, ten times | 2,776,806 | 666,123 | −76.0% |
 | `isDeepStrictEqual` of two such `Map`s, 20 times | 11,174,831 | 1,163,756 | −89.6% |
 | 200 `EventEmitter`s, two events each | 4,400,828 | 3,471,843 | −21.1% |
-| 500 small `Buffer`s | 3,031,582 | 2,744,281 | −9.5% |
+| 500 small `Buffer`s | 3,033,289 | 2,496,956 | −17.7% |
+
+Instructions per call of single built-ins, on the bare engines (stock quickjs-ng 0.19.0
+and the patched one):
+
+| Operation | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| `regexp.test` | 4,701 | 2,334 | −50% |
+| `match` with `g`, three matches | 15,935 | 11,169 | −30% |
+| `split` and `join` of six parts | 9,320 | 7,005 | −25% |
+| `map`, `filter` and `reduce` of eight | 24,196 | 16,075 | −34% |
+| `[...array, 1]` of eight | 5,775 | 3,559 | −38% |
+| `array.concat`, eight and eight | 10,458 | 6,381 | −39% |
 
 What a realm costs to enter did not change. What changed is what scripts do inside:
 objects are built along shapes that are known, an `await` and a promise that Rust
