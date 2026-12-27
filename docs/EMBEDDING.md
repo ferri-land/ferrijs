@@ -203,6 +203,8 @@ impl Closing {
   the collector. Any other field may be whatever the host has. Nothing is
   derived and nothing is `unsafe`.
 - `async` methods answer with a promise.
+- A `String` parameter has U+FFFD for each half of a character that stands alone, as in
+  a browser's `USVString`. `ferrijs::js::String` keeps the text as it is.
 - A class is written at the level of a module, not within a function.
 - `Options<T>` reads the last argument into a type of the host's.
   `options.signal.race(...)` stops when the script aborts its `signal`, with

@@ -410,10 +410,12 @@ A run that calls a handler of a script's with a request object of the host's, re
 of its fields and answers text takes 14,215 instructions, and took 31,461.
 
 Against Node 27 (`27.0.0-alpha.0.5.0`) with `--jitless`, which is V8's interpreter: of 111
-calls of the web and Node APIs 21 are slower here, and all of them together take 0.46 of
-the time (geometric mean). Of 107 operations of the language 81 are slower, and together
-they take 1.3 times as long. Node's compiler, which `--jitless` leaves out, makes hot loops
-faster than either.
+calls of the web and Node APIs 16 are slower here, and all of them together take 0.42 of
+the time (geometric mean). Of 107 operations of the language 78 are slower, and together
+they take 1.2 times as long. Of 69 larger pieces of work, such as a megabyte through a
+codec, a cipher or a stream, about 20 are slower, and together they take 0.6 of the time;
+the slowest is `String.prototype.normalize` of text that changes, at 2.6 times. Node's
+compiler, which `--jitless` leaves out, makes hot loops faster than either.
 
 Many realms at once, in scripts per second, best of three on the 18 cores of the same
 Mac. Each script builds 50 rows, takes them through JSON, filters them and awaits 25
