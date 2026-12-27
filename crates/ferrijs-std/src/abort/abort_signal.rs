@@ -234,7 +234,11 @@ fn get_reason_or_dom_exception<'js>(
   let reason = if let Some(reason) = reason {
     reason.clone()
   } else {
-    let ex = DOMException::new_with_name(ctx, name, String::new())?;
+    let message = match name {
+      DOMExceptionName::TimeoutError => "The operation was aborted due to timeout",
+      _ => "This operation was aborted",
+    };
+    let ex = DOMException::new_with_name(ctx, name, message.to_owned())?;
     Class::instance(ctx.clone(), ex)?.into_value()
   };
   Ok(reason)

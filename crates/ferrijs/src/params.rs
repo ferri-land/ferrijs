@@ -137,9 +137,6 @@ pub struct Called {
 }
 
 impl Called {
-  /// As many callers as Node tells of by default.
-  const CALLERS: std::ffi::c_int = 10;
-
   /// `Page.goto`, or `goto` for a function that is no method of a class.
   #[must_use]
   pub fn name(&self) -> String {
@@ -159,32 +156,19 @@ impl<'js> FromParam<'js> for Called {
   fn from_param<'a>(params: &mut ParamsAccessor<'a, 'js>) -> Result<Self> {
     let ctx = params.ctx();
     let raw = ctx.as_raw().as_ptr();
-    let text = |start: *const std::ffi::c_char, length: usize| {
-      // SAFETY: as the engine wrote it, that many bytes.
-      let bytes = unsafe { std::slice::from_raw_parts(start.cast::<u8>(), length) };
-      std::str::from_utf8(bytes).map_or_else(|_| String::from_utf8_lossy(bytes).into_owned(), str::to_owned)
-    };
     // SAFETY: a live context, whose current function is the one these are the arguments
-    // of. Both texts are given back once they are copied.
-    let (method, stack) = unsafe {
+    // of. Its name is given back once it is copied.
+    let method = unsafe {
       let name = qjs::JS_GetFunctionName(raw, qjs::JS_GetCurrentFunction(raw));
-      let method = if name.is_null() {
+      if name.is_null() {
         String::new()
       } else {
-        let method = text(name, std::ffi::CStr::from_ptr(name).count_bytes());
+        let method = std::ffi::CStr::from_ptr(name).to_string_lossy().into_owned();
         qjs::JS_FreeCString(raw, name);
         method
-      };
-      let mut length = 0;
-      let start = qjs::JS_GetStackText(raw, 1, Self::CALLERS, &raw mut length);
-      if start.is_null() {
-        return Err(rquickjs::Error::Exception);
       }
-      #[allow(clippy::cast_possible_truncation)] // It is in memory.
-      let stack = text(start, length as usize);
-      qjs::js_free(raw, start.cast());
-      (method, stack)
     };
+    let stack = ferrijs_std::exceptions::callers(ctx)?;
     Ok(Self {
       class: params.this().class_name(),
       method,

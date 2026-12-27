@@ -18,7 +18,7 @@ use rquickjs::{
   },
   function::{Constructor, Opt},
   object::{Accessor, Property},
-  prelude::{Func, This},
+  prelude::This,
   qjs,
 };
 
@@ -96,6 +96,7 @@ fn add_constants(obj: &Object<'_>) -> Result<()> {
 
 impl<'js> JsClass<'js> for DOMException {
   const NAME: &'static str = "DOMException";
+  const IS_ERROR: bool = true;
   type Mutable = rquickjs::class::Writable;
   fn prototype(ctx: &Ctx<'js>) -> rquickjs::Result<Option<Object<'js>>> {
     use rquickjs::class::impl_::{MethodImpl, MethodImplementor};
@@ -176,13 +177,8 @@ impl DOMException {
     if ExceptionPrimordials::find(ctx).is_none() {
       crate::lazy::ensure(ctx, <Self as JsClass<'_>>::NAME)?;
     }
-    let primordials = BasePrimordials::get(ctx)?;
-
-    let new: Object<'_> = primordials.constructor_error.construct((message.clone(),))?;
-    let stack: String = new.get(PredefinedAtom::Stack)?;
-    // It was made as an `Error`, and says so.
-    let said = stack.strip_prefix("Error").unwrap_or(&stack);
-    let stack = format!("{}{said}", name.as_str());
+    let said = if message.is_empty() { "" } else { ": " };
+    let stack = format!("{}{said}{message}\n{}", name.as_str(), callers(ctx)?);
 
     Ok(Self {
       name: name.as_str().to_string(),
@@ -400,6 +396,33 @@ impl DOMExceptionName {
   }
 }
 
+/// As many callers as Node tells of by default.
+const CALLERS: std::ffi::c_int = 10;
+
+/// Who called the native function that runs, as the stack of an `Error` has it, without the
+/// cost of one.
+///
+/// # Errors
+///
+/// When there is no memory for the text.
+#[allow(unsafe_code)]
+pub fn callers(ctx: &Ctx<'_>) -> Result<String> {
+  let raw = ctx.as_raw().as_ptr();
+  let mut length = 0;
+  // SAFETY: a live context. The text is that long, and is given back once it is copied.
+  unsafe {
+    let start = qjs::JS_GetStackText(raw, 1, CALLERS, &raw mut length);
+    if start.is_null() {
+      return Err(Error::Exception);
+    }
+    #[allow(clippy::cast_possible_truncation)] // It is in memory.
+    let bytes = std::slice::from_raw_parts(start.cast::<u8>(), length as usize);
+    let text = std::str::from_utf8(bytes).map_or_else(|_| String::from_utf8_lossy(bytes).into_owned(), str::to_owned);
+    qjs::js_free(raw, start.cast());
+    Ok(text)
+  }
+}
+
 /// The frames of a stack, which begins with what the error says.
 #[must_use]
 pub fn frames<'a>(stack: &'a str, message: &str) -> &'a str {
@@ -446,17 +469,7 @@ pub(crate) fn init_dom_exception(ctx: &Ctx<'_>) -> Result<()> {
 
 /// What every error has.
 pub(crate) fn init_base(ctx: &Ctx<'_>) -> Result<()> {
-  BasePrimordials::init(ctx)?;
-
-  // `Error.isError(v)` only returns `true` for objects with QuickJS's
-  // `[[ErrorData]]` internal slot (class id `JS_CLASS_ERROR`). There is
-  // no public rquickjs API to tag a class-derived instance with that
-  // slot, so we replace `Error.isError` with a version that also
-  // recognizes `DOMException` instances (and its subclasses) via
-  // `instanceof`.
-  BasePrimordials::get(ctx)?
-    .constructor_error
-    .set("isError", Func::from(is_error))
+  BasePrimordials::init(ctx).map(drop)
 }
 
 // https://tc39.es/proposal-error-stack-accessor/ moves `stack` to an accessor
@@ -500,15 +513,4 @@ fn define_error_stack_accessor<'js>(dom_ex_proto: &Object<'js>) -> Result<()> {
     )
     .configurable(),
   )
-}
-
-fn is_error<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<bool> {
-  if value.is_error() {
-    return Ok(true);
-  }
-  let Some(obj) = value.as_object() else {
-    return Ok(false);
-  };
-  let dom_exception: Value<'_> = ctx.globals().get(DOMException::NAME)?;
-  Ok(obj.is_instance_of(&dom_exception))
 }

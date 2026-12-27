@@ -452,6 +452,43 @@ async fn a_timer_is_the_object_node_has() {
   .await;
 }
 
+#[tokio::test]
+async fn aborts_and_dom_exceptions_say_what_node_says() {
+  let out = eval(
+    r#"
+      const said = (error) => [error.name, error.message, error.code];
+      const controller = new AbortController();
+      controller.abort();
+      const timeout = AbortSignal.timeout(1);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      class Own extends DOMException {}
+      const make = () => new DOMException("text", "DataError"), made = make();
+      return {
+        reasons: [said(AbortSignal.abort().reason), said(controller.signal.reason), said(timeout.reason)],
+        errors: [made, new Own("x"), structuredClone(made), new TypeError()].map(Error.isError),
+        none: [Object.create(DOMException.prototype), DOMException.prototype, {}, null].map(Error.isError),
+        stack: made.stack.split("\n").slice(0, 2).map((line) => line.replace(/\(.*/, "")),
+      };
+    "#,
+    &[],
+  )
+  .await
+  .expect("script");
+  assert_eq!(
+    out,
+    json!({
+      "reasons": [
+        ["AbortError", "This operation was aborted", 20],
+        ["AbortError", "This operation was aborted", 20],
+        ["TimeoutError", "The operation was aborted due to timeout", 23],
+      ],
+      "errors": [true, true, true, true],
+      "none": [false, false, false, false],
+      "stack": ["DataError: text", "    at make "],
+    })
+  );
+}
+
 /// A timer that was cleared is gone at once, whatever it was set to.
 #[tokio::test]
 async fn cleared_timers_hold_no_memory() {
