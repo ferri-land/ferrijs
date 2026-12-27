@@ -416,6 +416,59 @@ async fn assertions_and_promisify_match_node() {
 }
 
 #[tokio::test]
+async fn a_timer_is_the_object_node_has() {
+  assert_matches_node(
+    r#"
+      const log = [];
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const again = setTimeout(function (...args) { log.push(["fired", this === again, args]); }, 2, 1, "two");
+      await sleep(10);
+      again.refresh();
+      await sleep(10);
+      const cleared = setTimeout(() => log.push("cleared"), 2);
+      clearTimeout(cleared);
+      cleared.refresh();
+      const byNumber = setTimeout(() => log.push("by number"), 2);
+      clearTimeout(+byNumber);
+      const byText = setTimeout(() => log.push("by text"), 2);
+      clearTimeout(String(+byText));
+      const disposed = setInterval(() => log.push("disposed"), 2);
+      disposed[Symbol.dispose]();
+      let count = 0;
+      await new Promise((resolve) => setInterval(function () { if (++count === 3) { clearInterval(this); resolve(); } }, "1"));
+      await sleep(10);
+      const immediate = setImmediate(function () { log.push(["immediate", this === immediate]); });
+      await sleep(5);
+      const refused = (call) => { try { call(); return "none"; } catch (error) { return [error.name, error.code, error.message]; } };
+      const names = (object) => Reflect.ownKeys(Object.getPrototypeOf(object)).map(String).sort();
+      return {
+        log, count,
+        refused: [refused(() => setTimeout()), refused(() => setInterval("text", 1)), refused(() => setImmediate(null)), refused(() => queueMicrotask({}))],
+        kinds: [again.constructor.name, immediate.constructor.name, names(immediate)],
+        held: [again.hasRef(), again.unref() === again, again.hasRef(), again.ref().hasRef()],
+      };
+    "#,
+  )
+  .await;
+}
+
+/// A timer that was cleared is gone at once, whatever it was set to.
+#[tokio::test]
+async fn cleared_timers_hold_no_memory() {
+  let out = eval(
+    r"
+      const before = process.memoryUsage().heapUsed;
+      for (let i = 0; i < 50_000; i++) clearTimeout(setTimeout(() => {}, 100_000));
+      return process.memoryUsage().heapUsed - before < 100_000;
+    ",
+    &[],
+  )
+  .await
+  .expect("script");
+  assert_eq!(out, json!(true));
+}
+
+#[tokio::test]
 async fn immediates_yield_to_timers_and_can_be_cleared() {
   let out = eval(
     r#"

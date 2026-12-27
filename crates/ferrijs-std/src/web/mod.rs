@@ -2,9 +2,7 @@
 //! `structuredClone`, `performance`, `FormData`, the compression streams
 //! and the timers.
 //!
-//! The timers are not installed by [`init`]: they carry host state across
-//! a scheduled callback, so the host installs them with its own
-//! [`CallbackPolicy`](crate::web::timers::CallbackPolicy).
+//! The timers are not installed by [`init`]: a host may go without them.
 
 pub mod blob_bytes;
 pub(crate) mod clone;

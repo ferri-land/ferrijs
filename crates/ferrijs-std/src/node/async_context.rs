@@ -1,8 +1,8 @@
 //! `node:async_hooks`, and the context it carries from a callback's
 //! registration to its call.
 //!
-//! The engine carries it through promises and microtasks, timers keep it through
-//! [`Frame`]. Where nothing carries it, a store reads as unset, and never as the
+//! The engine carries it through promises and microtasks, timers keep the one
+//! they were set in. Where nothing carries it, a store reads as unset, and never as the
 //! store of whatever ran before.
 //!
 //! A frame is `undefined`, or an array of each storage followed by its store.
@@ -13,12 +13,11 @@ use std::cell::{Cell, RefCell};
 
 use rquickjs::function::Constructor;
 use rquickjs::object::Property;
-use rquickjs::{Array, Ctx, Function, JsLifetime, Object, Persistent, Result, Value, qjs};
+use rquickjs::{Array, Ctx, Function, JsLifetime, Object, Result, Value, qjs};
 
 use crate::node::bundled::bundled_module;
 use crate::node::{check, coded, render::text_of};
 use crate::utils::native::{Call, apply, class, finally, getter, methods, native};
-use crate::web::timers::CallbackPolicy;
 
 /// What a realm that loaded the module keeps.
 struct Current<'js> {
@@ -80,28 +79,6 @@ pub(crate) fn within<'js, R>(ctx: &Ctx<'js>, frame: Value<'js>, body: impl FnOnc
   let answer = body();
   swap(ctx, outer);
   answer
-}
-
-/// The frame a callback was registered in.
-#[derive(Clone)]
-pub struct Frame(Persistent<Value<'static>>);
-
-impl CallbackPolicy for Frame {
-  #[inline]
-  fn capture(ctx: &Ctx<'_>) -> Option<Self> {
-    let frame = frame(ctx);
-    (!frame.is_undefined()).then(|| Self(Persistent::save(ctx, frame)))
-  }
-
-  fn enter<R>(ctx: &Ctx<'_>, policy: Option<&Self>, f: impl FnOnce() -> R) -> R {
-    let Some(frame) = policy.and_then(|frame| frame.0.clone().restore(ctx).ok()) else {
-      return f();
-    };
-    let outer = swap(ctx, frame);
-    let answer = f();
-    swap(ctx, outer);
-    answer
-  }
 }
 
 fn inside<'js>(

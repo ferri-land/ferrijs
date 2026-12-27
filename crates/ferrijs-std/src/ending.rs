@@ -36,6 +36,7 @@ impl Drop for Ending<'_> {
     crate::utils::userdata::keep(ctx, Ended);
     crate::uncaught::rejections::stop(ctx);
     crate::utils::routine::stop(ctx);
+    crate::web::timers::stop(ctx);
     crate::background::stop(ctx);
   }
 }

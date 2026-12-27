@@ -16,5 +16,5 @@ use rquickjs::Ctx;
 ///
 /// Propagates the global writes.
 pub fn install(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
-  ferrijs_std::web::timers::install::<ferrijs_std::node::async_context::Frame>(ctx)
+  ferrijs_std::web::timers::install(ctx)
 }
