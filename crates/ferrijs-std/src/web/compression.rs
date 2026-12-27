@@ -75,12 +75,12 @@ fn buffer_source_bytes<'js>(ctx: &Ctx<'js>, chunk: &Value<'js>) -> rquickjs::Res
     let message = "May not write null values to stream";
     return Err(crate::node::coded(ctx, "TypeError", "ERR_STREAM_NULL_VALUES", message));
   }
-  let is_shared = |value: &Value<'js>| class_of(ctx, value.as_raw()) == Kind::SharedArrayBuffer;
+  let is_shared = |value: &Value<'js>| class_of(value.as_raw()) == Kind::SharedArrayBuffer;
   let refuse = || {
     let expected = "an instance of ArrayBuffer, Buffer, TypedArray, or DataView";
     crate::node::check::invalid_type(ctx, "chunk", expected, chunk)
   };
-  let kind = class_of(ctx, chunk.as_raw());
+  let kind = class_of(chunk.as_raw());
   let is_view = kind == Kind::DataView || kind.view().is_some();
   if kind != Kind::ArrayBuffer && !is_view {
     return Err(refuse());

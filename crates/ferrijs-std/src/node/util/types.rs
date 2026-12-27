@@ -1,8 +1,6 @@
 //! `util.types`, by the class the engine made a value of, which no
 //! `Symbol.toStringTag` can put on.
 
-use std::sync::OnceLock;
-
 use rquickjs::{Ctx, Object, Result, Value, qjs};
 
 use crate::exceptions::DOMException;
@@ -108,19 +106,6 @@ const NAMED: &[(&str, Class)] = &[
   ("Float64Array", C::Float64Array),
   ("BigInt64Array", C::BigInt64Array),
   ("BigUint64Array", C::BigUint64Array),
-  ("ForInIterator", C::Language),
-  ("Iterator", C::Language),
-  ("Iterator Concat", C::Language),
-  ("Iterator Helper", C::Language),
-  ("Iterator Wrap", C::Language),
-  ("Array Iterator", C::Language),
-  ("String Iterator", C::Language),
-  ("RegExp String Iterator", C::Language),
-  ("WeakRef", C::Language),
-  ("FinalizationRegistry", C::Language),
-  ("DisposableStack", C::Language),
-  ("AsyncDisposableStack", C::Language),
-  ("CallSite", C::Language),
 ];
 
 const TYPED: &[Class] = &[
@@ -138,56 +123,72 @@ const TYPED: &[Class] = &[
   C::BigUint64Array,
 ];
 
-/// How far the engine's own classes may go; a host's come after them.
-const OWN: usize = 96;
-
-/// What each class id is. The ids are private to the engine, so they are found
-/// by the names it gives them, once: they are the same in every runtime.
-#[allow(unsafe_code)]
-fn learn(ctx: &Ctx<'_>) -> [Class; OWN] {
-  let mut known = [C::Other; OWN];
-  // SAFETY: a live context. Each name is let go of again, and none is kept.
-  unsafe {
-    let raw = ctx.as_raw().as_ptr();
-    let runtime = qjs::JS_GetRuntime(raw);
-    let mut objects = 0;
-    for (id, class) in (0_u32..).zip(known.iter_mut()).skip(1) {
-      let atom = qjs::JS_GetClassName(runtime, id);
-      if atom == 0 {
-        continue;
-      }
-      let mut length = 0;
-      let text = qjs::JS_AtomToCStringLen(raw, &raw mut length, atom);
-      if !text.is_null() {
-        let name = std::ffi::CStr::from_ptr(text).to_str().unwrap_or_default();
-        if name == "Object" {
-          // The second is a module's namespace.
-          objects += 1;
-          *class = match objects {
-            1 => C::Object,
-            2 => C::Namespace,
-            _ => C::Other,
-          };
-        } else if let Some((_, named)) = NAMED.iter().find(|(known, _)| *known == name) {
-          *class = *named;
-        }
-        qjs::JS_FreeCString(raw, text);
-      }
-      qjs::JS_FreeAtom(raw, atom);
-    }
-  }
+/// What each of the engine's own classes is; a host's come after them.
+const KNOWN: [Class; qjs::JSBuiltinClassID_JS_CLASS_INIT_COUNT as usize] = {
+  let mut known = [C::Other; qjs::JSBuiltinClassID_JS_CLASS_INIT_COUNT as usize];
+  known[qjs::JSBuiltinClassID_JS_CLASS_OBJECT as usize] = C::Object;
+  known[qjs::JSBuiltinClassID_JS_CLASS_MODULE_NS as usize] = C::Namespace;
+  known[qjs::JSBuiltinClassID_JS_CLASS_DATE as usize] = C::Date;
+  known[qjs::JSBuiltinClassID_JS_CLASS_REGEXP as usize] = C::RegExp;
+  known[qjs::JSBuiltinClassID_JS_CLASS_MAP as usize] = C::Map;
+  known[qjs::JSBuiltinClassID_JS_CLASS_SET as usize] = C::Set;
+  known[qjs::JSBuiltinClassID_JS_CLASS_WEAKMAP as usize] = C::WeakMap;
+  known[qjs::JSBuiltinClassID_JS_CLASS_WEAKSET as usize] = C::WeakSet;
+  known[qjs::JSBuiltinClassID_JS_CLASS_PROMISE as usize] = C::Promise;
+  known[qjs::JSBuiltinClassID_JS_CLASS_ARRAY_BUFFER as usize] = C::ArrayBuffer;
+  known[qjs::JSBuiltinClassID_JS_CLASS_SHARED_ARRAY_BUFFER as usize] = C::SharedArrayBuffer;
+  known[qjs::JSBuiltinClassID_JS_CLASS_DATAVIEW as usize] = C::DataView;
+  known[qjs::JSBuiltinClassID_JS_CLASS_ERROR as usize] = C::Error;
+  known[qjs::JSBuiltinClassID_JS_CLASS_ASYNC_FUNCTION as usize] = C::AsyncFunction;
+  known[qjs::JSBuiltinClassID_JS_CLASS_ASYNC_GENERATOR_FUNCTION as usize] = C::AsyncGeneratorFunction;
+  known[qjs::JSBuiltinClassID_JS_CLASS_GENERATOR_FUNCTION as usize] = C::GeneratorFunction;
+  known[qjs::JSBuiltinClassID_JS_CLASS_ASYNC_GENERATOR as usize] = C::AsyncGenerator;
+  known[qjs::JSBuiltinClassID_JS_CLASS_GENERATOR as usize] = C::Generator;
+  known[qjs::JSBuiltinClassID_JS_CLASS_BIG_INT as usize] = C::BigInt;
+  known[qjs::JSBuiltinClassID_JS_CLASS_BOOLEAN as usize] = C::Boolean;
+  known[qjs::JSBuiltinClassID_JS_CLASS_NUMBER as usize] = C::Number;
+  known[qjs::JSBuiltinClassID_JS_CLASS_STRING as usize] = C::String;
+  known[qjs::JSBuiltinClassID_JS_CLASS_SYMBOL as usize] = C::Symbol;
+  known[qjs::JSBuiltinClassID_JS_CLASS_MAP_ITERATOR as usize] = C::MapIterator;
+  known[qjs::JSBuiltinClassID_JS_CLASS_SET_ITERATOR as usize] = C::SetIterator;
+  known[qjs::JSBuiltinClassID_JS_CLASS_INT8_ARRAY as usize] = C::Int8Array;
+  known[qjs::JSBuiltinClassID_JS_CLASS_UINT8_ARRAY as usize] = C::Uint8Array;
+  known[qjs::JSBuiltinClassID_JS_CLASS_UINT8C_ARRAY as usize] = C::Uint8ClampedArray;
+  known[qjs::JSBuiltinClassID_JS_CLASS_INT16_ARRAY as usize] = C::Int16Array;
+  known[qjs::JSBuiltinClassID_JS_CLASS_UINT16_ARRAY as usize] = C::Uint16Array;
+  known[qjs::JSBuiltinClassID_JS_CLASS_INT32_ARRAY as usize] = C::Int32Array;
+  known[qjs::JSBuiltinClassID_JS_CLASS_UINT32_ARRAY as usize] = C::Uint32Array;
+  known[qjs::JSBuiltinClassID_JS_CLASS_FLOAT16_ARRAY as usize] = C::Float16Array;
+  known[qjs::JSBuiltinClassID_JS_CLASS_FLOAT32_ARRAY as usize] = C::Float32Array;
+  known[qjs::JSBuiltinClassID_JS_CLASS_FLOAT64_ARRAY as usize] = C::Float64Array;
+  known[qjs::JSBuiltinClassID_JS_CLASS_BIG_INT64_ARRAY as usize] = C::BigInt64Array;
+  known[qjs::JSBuiltinClassID_JS_CLASS_BIG_UINT64_ARRAY as usize] = C::BigUint64Array;
+  known[qjs::JSBuiltinClassID_JS_CLASS_ARGUMENTS as usize] = C::Arguments;
+  known[qjs::JSBuiltinClassID_JS_CLASS_MAPPED_ARGUMENTS as usize] = C::Arguments;
+  known[qjs::JSBuiltinClassID_JS_CLASS_FOR_IN_ITERATOR as usize] = C::Language;
+  known[qjs::JSBuiltinClassID_JS_CLASS_ITERATOR as usize] = C::Language;
+  known[qjs::JSBuiltinClassID_JS_CLASS_ITERATOR_CONCAT as usize] = C::Language;
+  known[qjs::JSBuiltinClassID_JS_CLASS_ITERATOR_HELPER as usize] = C::Language;
+  known[qjs::JSBuiltinClassID_JS_CLASS_ITERATOR_WRAP as usize] = C::Language;
+  known[qjs::JSBuiltinClassID_JS_CLASS_ARRAY_ITERATOR as usize] = C::Language;
+  known[qjs::JSBuiltinClassID_JS_CLASS_STRING_ITERATOR as usize] = C::Language;
+  known[qjs::JSBuiltinClassID_JS_CLASS_REGEXP_STRING_ITERATOR as usize] = C::Language;
+  known[qjs::JSBuiltinClassID_JS_CLASS_WEAK_REF as usize] = C::Language;
+  known[qjs::JSBuiltinClassID_JS_CLASS_FINALIZATION_REGISTRY as usize] = C::Language;
+  known[qjs::JSBuiltinClassID_JS_CLASS_DISPOSABLE_STACK as usize] = C::Language;
+  known[qjs::JSBuiltinClassID_JS_CLASS_ASYNC_DISPOSABLE_STACK as usize] = C::Language;
+  known[qjs::JSBuiltinClassID_JS_CLASS_CALL_SITE as usize] = C::Language;
   known
-}
+};
 
 /// What class the engine made a value of, for the crates beside this one.
 #[must_use]
-pub fn kind(ctx: &Ctx<'_>, value: Ref<'_, '_>) -> Class {
-  class_of(ctx, value.raw())
+pub fn kind(value: Ref<'_, '_>) -> Class {
+  class_of(value.raw())
 }
 
 #[allow(unsafe_code)]
-pub(crate) fn class_of(ctx: &Ctx<'_>, value: qjs::JSValue) -> Class {
-  static KNOWN: OnceLock<[Class; OWN]> = OnceLock::new();
+pub(crate) fn class_of(value: qjs::JSValue) -> Class {
   // SAFETY: reads the class of a live value, or that it has none.
   let id = unsafe {
     if qjs::JS_IsProxy(value) {
@@ -195,8 +196,7 @@ pub(crate) fn class_of(ctx: &Ctx<'_>, value: qjs::JSValue) -> Class {
     }
     qjs::JS_GetClassID(value)
   };
-  let known = KNOWN.get_or_init(|| learn(ctx));
-  known.get(id as usize).copied().unwrap_or(C::Other)
+  KNOWN.get(id as usize).copied().unwrap_or(C::Other)
 }
 
 const fn set(classes: &[Class]) -> u64 {
@@ -264,12 +264,12 @@ const PREDICATES: &[(&str, u64)] = &[
 fn is_one<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
   #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Fewer than 53 bits, put there whole.
   let classes = call.held_ref(0).as_number().unwrap_or(0.0) as u64;
-  let class = class_of(call.ctx(), call.arg_ref(0).raw());
+  let class = class_of(call.arg_ref(0).raw());
   call.answer(classes & (1 << class as u8) != 0)
 }
 
 fn is_native_error<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
-  if class_of(call.ctx(), call.arg_ref(0).raw()) == C::Error {
+  if class_of(call.arg_ref(0).raw()) == C::Error {
     return call.answer(true);
   }
   let value = call.arg(0);

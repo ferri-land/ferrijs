@@ -217,17 +217,15 @@ pub(crate) fn tick(ctx: &Ctx<'_>, body: Tick, args: &[Ref<'_, '_>]) -> rquickjs:
   const MOST: usize = 6;
   assert!(args.len() <= MOST, "a tick with too many arguments");
   let engine = Engine::new(ctx);
-  let frame = crate::node::async_context::frame(ctx);
   #[allow(clippy::cast_precision_loss)] // No address is past 2^53.
   let address = engine.number(body as usize as f64);
-  let mut argv = [qjs::JS_UNDEFINED; MOST + 2];
+  let mut argv = [qjs::JS_UNDEFINED; MOST + 1];
   argv[0] = address.by_ref().raw();
-  argv[1] = frame.as_raw();
-  for (place, arg) in argv[2..].iter_mut().zip(args) {
+  for (place, arg) in argv[1..].iter_mut().zip(args) {
     *place = arg.raw();
   }
   #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // A handful.
-  let count = (args.len() + 2) as qjs::c_int;
+  let count = (args.len() + 1) as qjs::c_int;
   // SAFETY: the job queue takes references of its own to every argument.
   if unsafe { qjs::JS_EnqueueJob(engine.raw(), Some(tick_job), count, argv.as_mut_ptr()) } < 0 {
     return Err(rquickjs::Error::Exception);
@@ -237,8 +235,8 @@ pub(crate) fn tick(ctx: &Ctx<'_>, body: Tick, args: &[Ref<'_, '_>]) -> rquickjs:
 
 unsafe extern "C" fn tick_job(raw: *mut qjs::JSContext, argc: qjs::c_int, argv: *mut qjs::JSValue) -> qjs::JSValue {
   let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-    // SAFETY: the arguments `tick` queued: the body's address, the frame, and
-    // what the body takes. They are alive for the length of the job.
+    // SAFETY: the arguments `tick` queued: the body's address, and what the body
+    // takes. They are alive for the length of the job.
     let (ctx, body, args) = unsafe {
       let ctx = Ctx::from_raw(NonNull::new_unchecked(raw));
       let values = std::slice::from_raw_parts(argv, usize::try_from(argc).unwrap_or(0));
@@ -252,17 +250,10 @@ unsafe extern "C" fn tick_job(raw: *mut qjs::JSContext, argc: qjs::c_int, argv: 
     // SAFETY: as above.
     let borrow = |value: &qjs::JSValue| unsafe { Ref::from_raw(engine, *value) };
     let mut few = [borrow(&qjs::JS_UNDEFINED); 6];
-    for (place, value) in few.iter_mut().zip(&args[1..]) {
+    for (place, value) in few.iter_mut().zip(args) {
       *place = borrow(value);
     }
-    let frame = borrow(&args[0]);
-    let run = || body(&ctx, &few[..args.len() - 1]);
-    let done = if frame.is_undefined() {
-      run()
-    } else {
-      crate::node::async_context::within(&ctx, frame.to_value(&ctx), run)
-    };
-    if let Err(error) = done {
+    if let Err(error) = body(&ctx, &few[..args.len()]) {
       if !error.is_exception() {
         let _ = rquickjs::CaughtError::from_error(&ctx, error).throw(&ctx);
       }

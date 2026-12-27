@@ -184,7 +184,7 @@ impl<'c> Comparison<'c, '_> {
     if self.mode == Mode::Strict && !self.is_of_one_class(a, b)? {
       return Ok(false);
     }
-    let (kind, other) = (class_of(self.ctx, a.raw()), class_of(self.ctx, b.raw()));
+    let (kind, other) = (class_of(a.raw()), class_of(b.raw()));
     let is_array = a.is_array();
     if is_array != b.is_array() || !self.has_one_tag(a, kind, b, other)? {
       return Ok(false);
@@ -210,12 +210,7 @@ impl<'c> Comparison<'c, '_> {
 
   fn is_of_one_class(&self, a: Ref<'_, 'c>, b: Ref<'_, 'c>) -> Result<bool> {
     let name = Id::known(PredefinedAtom::Constructor);
-    let class_of = |value: Ref<'_, 'c>| {
-      if value.is_promise() {
-        return super::async_context::unwatched(self.ctx, || value.get(name));
-      }
-      value.get(name)
-    };
+    let class_of = |value: Ref<'_, 'c>| value.get(name);
     let class = class_of(a)?;
     if !class.by_ref().is_undefined() && a.own(name)?.is_none() {
       return Ok(class.by_ref().is(class_of(b)?.by_ref()));
@@ -298,7 +293,7 @@ impl<'c> Comparison<'c, '_> {
         Ok(true)
       },
       kind if is_buffer(kind) || is_typed(kind) => {
-        let other = class_of(self.ctx, b.raw());
+        let other = class_of(b.raw());
         let (one, two) = (memory(self.engine, a, kind), memory(self.engine, b, other));
         if self.is_partial() && one.len() != two.len() {
           return Ok(has_in_order(one, two));

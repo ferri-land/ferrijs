@@ -1,20 +1,16 @@
 //! What a realm looks like before any script runs: which globals exist,
 //! and whether the language's own escape hatches are open.
 //!
-//! `QuickJS` picks its intrinsics at context creation, but the one that
-//! matters most for a sandbox -- `eval` -- cannot be dropped there
-//! without also losing the host's ability to evaluate source (every
-//! `ctx.eval` and every module declaration goes through the same
-//! internal). So the lockdown happens after the realm is built: the
-//! constructors that compile source at runtime are replaced with ones
-//! that throw, and the replacement covers every path to them, since
-//! `Function.prototype.constructor` is reachable from any function and
-//! the async and generator constructors are separate objects.
+//! Whether a script may compile source is asked where the engine would do
+//! so, which every way there comes by: `eval`, and the constructors that
+//! are reachable from any function. The host's own evaluation is not asked.
+
+use std::ffi::{c_int, c_void};
+use std::ptr::NonNull;
 
 use ferrijs_std::utils::harden::{harden, harden_classes};
-use ferrijs_std::utils::native::{Call, Native, class, constructible, native};
-use rand::RngExt as _;
-use rquickjs::{Ctx, Function, IntoJs as _, Object, Value, function::Constructor, object::Property};
+use ferrijs_std::utils::native::{Call, Native, native};
+use rquickjs::{Ctx, Function, Object, Value, function::Constructor, object::Property, qjs};
 
 /// How the realm is shaped after the extensions install.
 // Four independent boolean toggles; turning each into a two-variant enum
@@ -60,22 +56,14 @@ pub struct RealmOptions {
   /// an accessor rather than a data property, and an install that runs
   /// late sees whatever the script did to the realm by then.
   pub lazy_globals: bool,
-  /// Hold a `QuickJS` small-block arena (4 KiB) open wherever the realm is
-  /// seen to build and free the same one over and over, whichever of its own
-  /// objects or a host's bindings brought that about. At most 256 KiB a realm,
-  /// and nothing where it does not happen. Turn off where the least memory
-  /// matters more than the time of a repeated run.
-  pub pin_arenas: bool,
 }
 
 impl RealmOptions {
-  /// Minimal-footprint realm configuration (`lazy_globals: true`,
-  /// `pin_arenas: false`) for high-density micro-realms.
+  /// Minimal-footprint realm configuration (`lazy_globals: true`) for high-density micro-realms.
   #[must_use]
   pub fn minimal() -> Self {
     Self {
       lazy_globals: true,
-      pin_arenas: false,
       ..Self::default()
     }
   }
@@ -104,76 +92,8 @@ impl Default for RealmOptions {
       only_globals: None,
       clock_resolution: None,
       lazy_globals: true,
-      pin_arenas: true,
     }
   }
-}
-
-/// Replace `Math.random`, which the engine seeds from the microsecond
-/// clock as it makes the realm: realms made in the same microsecond, as
-/// a test runner's workers starting together are, draw the same numbers.
-/// The replacement draws from the thread's generator, which the
-/// operating system seeds. Runs first, so every install sees it.
-///
-/// # Errors
-///
-/// Propagates the property write.
-pub fn seed_random(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
-  let math: Object<'_> = ctx.globals().get("Math")?;
-  let random = Function::new(ctx.clone(), || rand::rng().random::<f64>())?.with_name("random")?;
-  math.prop("random", Property::from(random).writable().configurable())
-}
-
-/// Give `Date` the host's wall clock. QuickJS reads it on Windows through
-/// `GetSystemTime`, which moves in 15.6 ms steps, so `Date.now()` lagged
-/// the time a host-side value (a response's `startTime`) was stamped
-/// with; Node's is exact to the millisecond. Elsewhere QuickJS already
-/// asks `gettimeofday`, and this does nothing.
-///
-/// # Errors
-///
-/// Propagates the install.
-pub fn precise_date(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
-  if !cfg!(windows) {
-    return Ok(());
-  }
-  let now = native(ctx, "now", 0, &[], |call| {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    call.answer(now.map_or(0.0, |since| (since.as_secs_f64() * 1000.0).floor()))
-  })?;
-  replace_date(ctx, now.into_value())
-}
-
-/// `Date` replaced by a constructor that reads "now" from `now` and shares the
-/// real prototype, so that a `Date` the host makes (a file's `mtime`) is still
-/// an instance of it.
-fn replace_date<'js>(ctx: &Ctx<'js>, now: Value<'js>) -> rquickjs::Result<()> {
-  let real: Object<'js> = ctx.globals().get("Date")?;
-  let prototype: Object<'js> = real.get("prototype")?;
-  let held = [real.clone().into_value(), now.clone()];
-  let date = class(ctx, "Date", 7, &prototype, &held, |call| {
-    const REAL: usize = 1;
-    const NOW: usize = 2;
-    let of_now = || call.held_ref(NOW).call(call.engine().undefined().by_ref(), &[]);
-    if call.this_ref().is_undefined() || !call.this_ref().is_function() {
-      let made = call.held_ref(REAL).construct(&[of_now()?.by_ref()])?;
-      let text = made.by_ref().get(call.engine().key("toString")?.id())?;
-      return Ok(call.give(text.by_ref().call(made.by_ref(), &[])?));
-    }
-    let made = if call.count() == 0 {
-      call
-        .held_ref(REAL)
-        .construct_as(call.this_ref(), &[of_now()?.by_ref()])?
-    } else {
-      call.held_ref(REAL).construct_as(call.this_ref(), &call.refs(0))?
-    };
-    Ok(call.give(made))
-  })?;
-  for (name, value) in [("now", now), ("parse", real.get("parse")?), ("UTC", real.get("UTC")?)] {
-    date.prop(name, hidden(value))?;
-  }
-  prototype.prop("constructor", hidden(date.clone()))?;
-  ctx.globals().prop("Date", hidden(date))
 }
 
 /// A property as the language's own are: there, but not listed.
@@ -192,7 +112,7 @@ pub fn lockdown(ctx: &Ctx<'_>, options: &RealmOptions) -> rquickjs::Result<()> {
     tame_clocks(ctx, resolution.as_secs_f64() * 1000.0)?;
   }
   if !options.eval {
-    refuse_eval(ctx)?;
+    refuse_eval(ctx);
   }
   for name in &options.remove_globals {
     let globals = ctx.globals();
@@ -225,48 +145,40 @@ pub(crate) fn keep_only(ctx: &Ctx<'_>, language: &[String], only: &[String]) -> 
   Ok(())
 }
 
-/// The prototypes of the functions that no name in the language leads to: only
-/// syntax makes one, so one of each is made with it.
-fn unnamed_kinds<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<[Object<'js>; 3]> {
-  let made: Vec<Object<'js>> = ctx.eval("[async function () {}, function* () {}, async function* () {}]")?;
-  let mut kinds = made.iter().filter_map(Object::get_prototype);
-  match (kinds.next(), kinds.next(), kinds.next()) {
-    (Some(asynchronous), Some(generator), Some(both)) => Ok([asynchronous, generator, both]),
-    _ => Err(rquickjs::Error::Unknown),
-  }
-}
-
-/// Replace every runtime compiler with a thrower. `Function` itself is
-/// replaced on the global and as `Function.prototype.constructor` (the
-/// route from any existing function), and the three constructors that
-/// are only reachable through a prototype get the same treatment.
-fn refuse_eval(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
-  const REFUSE: Native = |call| {
-    let what: String = call.held_as(0)?;
-    let message = format!("{what} is not available: this realm was created without eval");
-    let class: Constructor<'_> = call.ctx().globals().get("EvalError")?;
-    let error: Value<'_> = class.construct((message,))?;
-    Err(call.ctx().throw(error))
-  };
-  let globals = ctx.globals();
-  let of_functions: Object<'_> = globals.get::<_, Object<'_>>("Function")?.get("prototype")?;
-  let [asynchronous, generator, both] = unnamed_kinds(ctx)?;
-  for (name, prototype) in [
-    ("Function", &of_functions),
-    ("AsyncFunction", &asynchronous),
-    ("GeneratorFunction", &generator),
-    ("AsyncGeneratorFunction", &both),
-  ] {
-    let refuse = native(ctx, name, 0, &[name.into_js(ctx)?], REFUSE)?;
-    constructible(&refuse);
-    refuse.prop("prototype", Property::from(prototype.clone()).writable())?;
-    prototype.prop("constructor", hidden(refuse.clone()))?;
-    if name == "Function" {
-      globals.prop("Function", hidden(refuse))?;
+/// Have the engine ask before a script compiles source, by whatever way it came to do so,
+/// and answer no.
+#[allow(unsafe_code)]
+fn refuse_eval(ctx: &Ctx<'_>) {
+  unsafe extern "C" fn refuse(raw: *mut qjs::JSContext, info: *const qjs::JSCompileInfo, _: *mut c_void) -> c_int {
+    let refused = std::panic::catch_unwind(|| {
+      // SAFETY: the engine passes a live context, and what is to be compiled.
+      let (ctx, kind) = unsafe { (Ctx::from_raw(NonNull::new_unchecked(raw)), (*info).type_) };
+      let what = if kind == qjs::JSCompileType_JS_COMPILE_FUNCTION {
+        "Function"
+      } else {
+        "eval"
+      };
+      let message = format!("{what} is not available: this realm was created without eval");
+      let made = ctx.globals().get::<_, Constructor<'_>>("EvalError");
+      if let Ok(error) = made.and_then(|class| class.construct::<_, Value<'_>>((message,))) {
+        ctx.throw(error);
+      }
+    });
+    if refused.is_err() {
+      // SAFETY: as above. Something has to be pending.
+      unsafe { qjs::JS_ThrowOutOfMemory(raw) };
     }
+    -1
   }
-  let refuse = native(ctx, "eval", 0, &["eval".into_js(ctx)?], REFUSE)?;
-  globals.prop("eval", hidden(refuse))
+  let hooks = qjs::JSDynamicCodeHooks {
+    get_code_for_eval: None,
+    ensure_can_compile: Some(refuse),
+  };
+  // SAFETY: a live runtime, which copies the hooks.
+  unsafe {
+    let runtime = qjs::JS_GetRuntime(ctx.as_raw().as_ptr());
+    qjs::JS_SetDynamicCodeHooks(runtime, &raw const hooks, std::ptr::null_mut());
+  }
 }
 
 /// `ms`, in whole multiples of the resolution.
@@ -301,10 +213,15 @@ fn tame_clocks(ctx: &Ctx<'_>, resolution: f64) -> rquickjs::Result<()> {
     let now = now.by_ref().as_number().unwrap_or(f64::NAN);
     call.answer(floored(now, call.held_as(2)?))
   };
+  #[allow(clippy::cast_possible_truncation)] // A resolution past 292 years stops the clock.
+  let nanos = (resolution * 1e6).round() as i64;
+  // SAFETY: a live runtime. `Date` is the engine's, and coarse from here on.
+  #[allow(unsafe_code)]
+  unsafe {
+    qjs::JS_SetClockResolution(qjs::JS_GetRuntime(ctx.as_raw().as_ptr()), nanos);
+  }
   let globals = ctx.globals();
   let resolution = Value::new_number(ctx.clone(), resolution);
-  let date: Object<'_> = globals.get("Date")?;
-  replace_date(ctx, tamed(&date, &resolution, FLOORED)?.into_value())?;
   let performance: Value<'_> = globals.get("performance")?;
   if let Some(performance) = performance.as_object()
     && performance.get::<_, Value<'_>>("now")?.is_function()

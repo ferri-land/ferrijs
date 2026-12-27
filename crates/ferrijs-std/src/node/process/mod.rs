@@ -1066,18 +1066,5 @@ pub fn set_env_overlay(ctx: &Ctx<'_>, extra: &[(&str, &str)]) -> rquickjs::Resul
 pub(crate) fn next_tick<'js>(ctx: Ctx<'js>, cb: Value<'js>, args: Rest<Value<'js>>) -> rquickjs::Result<()> {
   super::check::function(&ctx, &cb, "callback")?;
   let cb: Function<'js> = cb.get()?;
-  if super::async_context::frame(&ctx).is_undefined() {
-    return crate::uncaught::queue(&ctx, &cb, &args.0);
-  }
-  let queue: Function<'js> = ctx.globals().get("queueMicrotask")?;
-  if args.0.is_empty() {
-    return queue.call((cb,));
-  }
-  let bind: Function<'js> = cb.get("bind")?;
-  let mut bind_args = rquickjs::function::Args::new(ctx.clone(), args.0.len() + 1);
-  bind_args.this(cb)?;
-  bind_args.push_arg(rquickjs::Undefined)?;
-  bind_args.push_args(args.0)?;
-  let bound: Function<'js> = bind.call_arg(bind_args)?;
-  queue.call((bound,))
+  crate::uncaught::queue(&ctx, &cb, &args.0)
 }

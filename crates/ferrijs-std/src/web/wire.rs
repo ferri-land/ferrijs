@@ -20,7 +20,7 @@ use super::common;
 use crate::node::render::text_of;
 use crate::node::util::types::{Class as Kind, class_of};
 use crate::utils::chars::Text;
-use crate::utils::layout::Layouts;
+use crate::utils::layout::Layout;
 use crate::utils::raw::{Engine, Id, Key, Name, Own, Pile, Ref, Stack};
 
 const VERSION: u32 = 16;
@@ -137,9 +137,6 @@ pub(super) mod run {
 /// as a table has a layout that no other has.
 pub(super) const LAYOUT_NAMES: usize = 32;
 pub(super) const LAYOUTS: usize = 256;
-
-/// For a layout whose steps are kept already, however often it is there.
-const IS_HELD: usize = usize::MAX;
 
 /// How many items of an array there have to be for their size to matter.
 const MANY: u32 = 1024;
@@ -547,7 +544,7 @@ impl<'c, 'js> Writer<'c, 'js, '_> {
   }
 
   fn object(&mut self, value: Ref<'_, 'c>) -> Result<()> {
-    let kind = class_of(self.ctx, value.raw());
+    let kind = class_of(value.raw());
     if kind.view().is_some() && !self.to.views_are_hosts && !self.to.numbers.contains_key(&(value.address() as usize)) {
       let buffer = value.get(Name::new(self.ctx, "buffer")?.id())?;
       self.object(buffer.by_ref())?;
@@ -937,7 +934,7 @@ impl<'c, 'js> Writer<'c, 'js, '_> {
     let object: Object<'js> = value.to_value(self.ctx).get()?;
     let buffer: Object<'js> = object.get("buffer")?;
     let grows = buffer.get::<_, Option<bool>>("resizable")?.unwrap_or(false);
-    let Some((letter, width, _)) = VIEWS.iter().find(|(.., known)| *known == kind) else {
+    let Some((letter, ..)) = VIEWS.iter().find(|(.., known)| *known == kind) else {
       return self.refused(value);
     };
     let place = (
@@ -950,9 +947,9 @@ impl<'c, 'js> Writer<'c, 'js, '_> {
       return self.refused(value);
     };
     let mut flags = if grows { GROWS } else { 0 };
-    // The engine does not say whether the view was given a length. One that goes to the
-    // end mostly was not.
-    let follows = grows && buffer.get::<_, usize>("byteLength")? - offset - length < *width;
+    // SAFETY: a live view, of which a mark is read.
+    #[allow(unsafe_code)]
+    let follows = grows && unsafe { qjs::JS_IsLengthTracking(object.as_value().as_raw()) };
     if follows {
       flags |= FOLLOWS;
     }
@@ -1020,7 +1017,10 @@ pub(crate) fn shown<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> String {
     });
   }
   let name = value.as_object().and_then(|object| {
-    let class = crate::node::async_context::constructor_of(object).ok()?.into_object()?;
+    let class = object
+      .get::<_, Value<'js>>(PredefinedAtom::Constructor)
+      .ok()?
+      .into_object()?;
     class.get::<_, String>(PredefinedAtom::Name).ok()
   });
   if name.is_none() {
@@ -1163,6 +1163,28 @@ pub(crate) trait ReadHost<'js> {
   }
 }
 
+/// The names that objects of a message have.
+struct Laid {
+  ids: Rc<[Id]>,
+  /// Whether there was such an object.
+  has_been: bool,
+  layout: Option<Rc<Layout>>,
+}
+
+impl Laid {
+  /// The layout of its names, which are in use. `None` if they are none for one.
+  fn make(&mut self, engine: Engine<'_>) -> Option<Rc<Layout>> {
+    if self.layout.is_none() {
+      let names: Vec<_> = self.ids.iter().map(|id| id.raw()).collect();
+      // SAFETY: names in use of a live context, which outlives what is read and kept.
+      #[allow(unsafe_code)]
+      let made = unsafe { Layout::new(engine.raw(), &names) };
+      self.layout = made.map(Rc::new);
+    }
+    self.layout.clone()
+  }
+}
+
 /// Reads one value, and all in it.
 struct Reader<'c, 'js, 'h> {
   ctx: &'c Ctx<'js>,
@@ -1174,10 +1196,9 @@ struct Reader<'c, 'js, 'h> {
   stack: Stack<'c>,
   host: &'h mut dyn ReadHost<'js>,
   /// The names of each layout, and how often there was an object of it.
-  layouts: Vec<(Rc<[Id]>, usize)>,
+  layouts: Vec<Laid>,
   /// What keeps the names in use that are of this message alone.
   names: Vec<Key<'c>>,
-  held: Layouts,
   texts: Vec<Own<'c>>,
   pile: Pile<'c>,
 }
@@ -1201,9 +1222,6 @@ pub(crate) fn read<'js>(
     host,
     layouts: Vec::new(),
     names: Vec::new(),
-    // SAFETY: the context outlives the call.
-    #[allow(unsafe_code)]
-    held: unsafe { Layouts::new(engine.raw()) },
     texts: Vec::new(),
     pile: Pile::new(engine),
   };
@@ -1262,7 +1280,7 @@ impl<'c, 'js> Reader<'c, 'js, '_> {
     if read.by_ref().is_object()
       && self.from.peek() == Some(tag::VIEW)
       && matches!(
-        class_of(self.ctx, read.by_ref().raw()),
+        class_of(read.by_ref().raw()),
         Kind::ArrayBuffer | Kind::SharedArrayBuffer
       )
     {
@@ -1320,13 +1338,20 @@ impl<'c, 'js> Reader<'c, 'js, '_> {
       },
       tag::COMMON_LAYOUT if self.from.is_near => {
         let (number, size) = (wrong(self.from.small())?, wrong(self.from.size())?);
-        if let Some(ids) = common::come(self.ctx, number) {
+        if let Some(laid) = common::come(self.ctx, number) {
           wrong(self.from.skip(size))?;
-          self.layouts.push((ids, IS_HELD));
+          self.layouts.push(Laid {
+            ids: laid.ids,
+            has_been: true,
+            layout: Some(laid.layout),
+          });
         } else {
           self.layout()?;
-          if let Some((ids, _)) = self.layouts.last() {
-            common::keep(self.ctx, number, ids)?;
+          if let Some(laid) = self.layouts.last_mut()
+            && let Some(layout) = laid.make(self.engine)
+          {
+            let ids = Rc::clone(&laid.ids);
+            common::keep(self.ctx, number, &common::Laid { ids, layout });
           }
         }
         return self.any();
@@ -1555,35 +1580,52 @@ impl<'c, 'js> Reader<'c, 'js, '_> {
       };
       self.names.push(name);
     }
-    self
-      .layouts
-      .push((self.names[first..].iter().map(Key::id).collect(), 0));
+    self.layouts.push(Laid {
+      ids: self.names[first..].iter().map(Key::id).collect(),
+      has_been: false,
+      layout: None,
+    });
     Ok(())
   }
 
   fn laid_out(&mut self) -> Result<Own<'c>> {
     let layout = wrong(self.from.size())?;
-    let (names, seen) = wrong(self.layouts.get_mut(layout))?;
-    let count = names.len();
-    *seen = seen.saturating_add(1);
-    if *seen == count * 2 && self.held.pays(count, *seen) {
-      let names: Vec<_> = names.iter().map(|name| name.raw()).collect();
-      // SAFETY: names that are held for as long as this reads.
-      #[allow(unsafe_code)]
-      unsafe {
-        self.held.hold(&names);
+    let laid = wrong(self.layouts.get_mut(layout))?;
+    let count = laid.ids.len();
+    // The first object of its kind may be the last.
+    let whole = if std::mem::replace(&mut laid.has_been, true) {
+      laid.make(self.engine)
+    } else {
+      None
+    };
+    let number = self.next();
+    let start = self.pile.len();
+    // Nothing in it can mean the object itself, so that may be made last and at once.
+    if let Some(whole) = whole
+      && !self.from.has_repeats
+    {
+      while self.pile.len() - start < count && self.from.bytes.get(self.from.at) != Some(&tag::HOLE) {
+        let value = self.value()?;
+        self.pile.put(value);
+      }
+      if self.pile.len() - start == count {
+        return self.pile.object(start, &whole);
       }
     }
     let object = self.engine.plain(new_object(self.engine));
-    let number = self.next();
     self.remember(number, object.by_ref())?;
-    for at in 0..count {
+    let before = self.pile.take(start);
+    let first = before.len();
+    for (at, value) in before.into_iter().enumerate() {
+      object.by_ref().define(self.layouts[layout].ids[at], value)?;
+    }
+    for at in first..count {
       if self.from.bytes.get(self.from.at) == Some(&tag::HOLE) {
         self.from.at += 1;
         continue;
       }
       let value = self.value()?;
-      object.by_ref().define(self.layouts[layout].0[at], value)?;
+      object.by_ref().define(self.layouts[layout].ids[at], value)?;
     }
     Ok(object)
   }

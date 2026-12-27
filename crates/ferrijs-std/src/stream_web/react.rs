@@ -8,7 +8,6 @@
 use rquickjs::Result;
 
 use super::{W, bytes, from, pipe, readable, tee, transform, web, writable};
-use crate::node::async_context;
 use crate::uncaught::tick;
 use crate::utils::native::{Call, native_raw};
 use crate::utils::raw::{Own, Ref};
@@ -111,9 +110,8 @@ pub(super) fn react(w: W<'_, '_>, answer: Result<Answer<'_>>, on: Ref<'_, '_>, s
     promise.mark_handled();
     return later(w, on, step, settled);
   }
-  let frame = async_context::frame(w.ctx);
   let step = w.engine().int(step as i32);
-  let held = [w.here(on), step.by_ref(), Ref::of(&frame)];
+  let held = [w.here(on), step.by_ref()];
   let kept = native_raw(w.engine(), c"", 1, &held, |call| resume(&call, true))?;
   let broken = native_raw(w.engine(), c"", 1, &held, |call| resume(&call, false))?;
   promise.then(kept.by_ref(), broken.by_ref())?;
@@ -128,13 +126,7 @@ fn resume<'js>(call: &Call<'_, 'js>, kept: bool) -> Result<rquickjs::Value<'js>>
   };
   let value = call.arg_ref(0).to_own();
   let settled = if kept { Ok(value) } else { Err(value) };
-  let run = || go_on(w, step_of(call.held_ref(1)), call.held_ref(0), settled);
-  let frame = call.held(2);
-  if frame.is_undefined() {
-    run()?;
-  } else {
-    async_context::within(w.ctx, frame, run)?;
-  }
+  go_on(w, step_of(call.held_ref(1)), call.held_ref(0), settled)?;
   call.undefined()
 }
 

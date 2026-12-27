@@ -425,7 +425,7 @@ const CREATE: Native = |call| {
 };
 
 fn is_view(value: &Value<'_>) -> bool {
-  let class = crate::node::util::types::class_of(value.ctx(), value.as_raw());
+  let class = crate::node::util::types::class_of(value.as_raw());
   class == crate::node::util::types::Class::DataView || class.view().is_some()
 }
 

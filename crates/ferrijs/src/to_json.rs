@@ -23,10 +23,14 @@ use rquickjs::{Ctx, Value, qjs};
 use rustc_hash::FxHashMap;
 
 /// The class ids `ferrijs-serde` asks about.
-const CLASS_NUMBER: u32 = 4;
-const CLASS_STRING: u32 = 5;
-const CLASS_BOOL: u32 = 6;
-const CLASS_BIG_INT: u32 = 35;
+#[allow(clippy::unnecessary_cast)] // Microsoft's C has signed enums.
+const CLASS_NUMBER: u32 = qjs::JSBuiltinClassID_JS_CLASS_NUMBER as u32;
+#[allow(clippy::unnecessary_cast)] // Microsoft's C has signed enums.
+const CLASS_STRING: u32 = qjs::JSBuiltinClassID_JS_CLASS_STRING as u32;
+#[allow(clippy::unnecessary_cast)] // Microsoft's C has signed enums.
+const CLASS_BOOL: u32 = qjs::JSBuiltinClassID_JS_CLASS_BOOLEAN as u32;
+#[allow(clippy::unnecessary_cast)] // Microsoft's C has signed enums.
+const CLASS_BIG_INT: u32 = qjs::JSBuiltinClassID_JS_CLASS_BIG_INT as u32;
 
 #[allow(clippy::cast_precision_loss)]
 const MAX_SAFE_INTEGER: f64 = ((1u64 << 53) - 1) as f64;

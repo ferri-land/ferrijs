@@ -238,7 +238,7 @@ pub(crate) fn given<'js>(ctx: &Ctx<'js>, options: &Value<'js>) -> Result<Given<'
   let from: Function<'js> = ctx.globals().get::<_, Object<'js>>("Array")?.get("from")?;
   let kept = Marked::of(ctx, Mark::Untransferable);
   for item in from.call::<_, Vec<Value<'js>>>((list,))? {
-    let is_buffer = class_of(ctx, item.as_raw()) == Kind::ArrayBuffer;
+    let is_buffer = class_of(item.as_raw()) == Kind::ArrayBuffer;
     if !is_buffer && !is_port(&item)? {
       return Err(data_clone(ctx, "Found invalid value in transferList.".to_owned()));
     }

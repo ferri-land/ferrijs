@@ -422,8 +422,6 @@ pub(crate) struct NapiEnv {
   pub(crate) wrapped_class_id: qjs::JSClassID,
   pub(crate) external_class_id: qjs::JSClassID,
   pub(crate) meta_class_id: qjs::JSClassID,
-  /// `SharedArrayBuffer`'s class id, which the engine does not name.
-  pub(crate) shared_buffer_class_id: Option<qjs::JSClassID>,
   /// Cached built-ins and WeakMap for plain-object metadata.
   pub(crate) builtins: CachedBuiltins,
   /// The Node-API version the addon was built for.
@@ -1052,7 +1050,6 @@ pub(crate) fn new_env(ctx: &Ctx<'_>, file: &std::path::Path, api_version: i32) -
       wrapped_class_id: classes.wrapped,
       external_class_id: classes.external,
       meta_class_id: classes.meta,
-      shared_buffer_class_id: None,
       builtins,
       api_version,
       instance_data: None,

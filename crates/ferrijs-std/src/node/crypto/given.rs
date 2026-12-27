@@ -101,15 +101,12 @@ fn look_at<'js>(
 }
 
 fn is_buffer(value: &Value<'_>) -> bool {
-  matches!(
-    class_of(value.ctx(), value.as_raw()),
-    Class::ArrayBuffer | Class::SharedArrayBuffer
-  )
+  matches!(class_of(value.as_raw()), Class::ArrayBuffer | Class::SharedArrayBuffer)
 }
 
 /// Whether it is a view of a buffer.
 pub(super) fn is_view(value: &Value<'_>) -> bool {
-  let class = class_of(value.ctx(), value.as_raw());
+  let class = class_of(value.as_raw());
   class == Class::DataView || class.view().is_some()
 }
 

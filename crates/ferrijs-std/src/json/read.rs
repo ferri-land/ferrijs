@@ -4,9 +4,11 @@
 // Every value made here has one reference, which goes to the object it is put in, to
 // whoever asked for it, or is let go of with the reader. All of it is in one context.
 
+use std::rc::Rc;
+
 use rquickjs::{Ctx, qjs};
 
-use crate::utils::layout::Layouts;
+use crate::utils::layout::Layout;
 use crate::utils::raw::{Engine, Own, Stack};
 use crate::utils::weight::check_room;
 
@@ -19,10 +21,8 @@ type Read<T> = std::result::Result<T, Unusual>;
 /// How many names are remembered. Objects in a list mostly have the same few.
 const NAMES: usize = 64;
 
-/// A list has to have been this long before it is taken for a long one of objects alike,
-/// and this many times as long as they have members: it may end any time.
-const ALIKE: usize = 8;
-const ALIKE_EACH: usize = 4;
+/// How many layouts are remembered: a text has few that repeat.
+const LAYOUTS: usize = 8;
 
 /// So many values can be waiting before the realm's limit is asked for more room.
 const UNASKED: usize = 4096;
@@ -34,6 +34,20 @@ struct Known {
   atom: qjs::JSAtom,
 }
 
+/// Where a name is in the text, between its quotes.
+#[derive(Clone, Copy)]
+struct Place {
+  start: usize,
+  length: usize,
+}
+
+/// The names of an object that was in a list, for the others in it.
+struct Alike {
+  names: Vec<Place>,
+  atoms: Vec<qjs::JSAtom>,
+  layout: Layout,
+}
+
 pub(super) struct Reader<'a, 'js> {
   ctx: &'a Ctx<'js>,
   raw: *mut qjs::JSContext,
@@ -43,7 +57,7 @@ pub(super) struct Reader<'a, 'js> {
   waiting: Vec<qjs::JSValue>,
   names: [Known; NAMES],
   stack: Stack<'a>,
-  layouts: Layouts,
+  alike: Vec<Rc<Alike>>,
 }
 
 impl Drop for Reader<'_, '_> {
@@ -98,8 +112,7 @@ impl<'a, 'js> Reader<'a, 'js> {
       waiting: Vec::new(),
       names: [unknown; NAMES],
       stack: Stack::new(Engine::new(ctx)),
-      // SAFETY: the context that this is in, for as long as this is.
-      layouts: unsafe { Layouts::new(ctx.as_raw().as_ptr()) },
+      alike: Vec::new(),
     }
   }
 
@@ -184,20 +197,19 @@ impl<'a, 'js> Reader<'a, 'js> {
   fn array(&mut self) -> Read<qjs::JSValue> {
     self.at += 1;
     let start = self.waiting.len();
-    let begin = self.at;
+    let mut alike = None;
     self.space();
     if self.peek() == b']' {
       self.at += 1;
     } else {
       loop {
         self.space();
-        let is_object = self.peek() == b'{';
-        let value = self.value()?;
+        let value = if self.peek() == b'{' {
+          self.row(&mut alike)?
+        } else {
+          self.value()?
+        };
         self.wait(value)?;
-        let count = self.waiting.len() - start;
-        if is_object && count >= ALIKE && count.is_power_of_two() {
-          self.hold_layout(value, count, begin);
-        }
         self.space();
         self.at += 1;
         match self.text.get(self.at - 1) {
@@ -219,34 +231,124 @@ impl<'a, 'js> Reader<'a, 'js> {
     self.made(array)
   }
 
-  /// Hold the layout of an object just read, for others like it. `seen` of them came since
-  /// `begin`, which tells how many the rest of the text has room for.
-  fn hold_layout(&mut self, object: qjs::JSValue, seen: usize, begin: usize) {
-    let left = (self.text.len() - self.at) / ((self.at - begin) / seen).max(1);
-    if left < ALIKE {
-      return;
+  /// An object in a list, of which the last was like `alike`.
+  fn row(&mut self, alike: &mut Option<Rc<Alike>>) -> Read<qjs::JSValue> {
+    if self.stack.enter().is_err() {
+      unsafe { qjs::JS_FreeValue(self.raw, qjs::JS_GetException(self.raw)) };
+      return Err(Unusual);
     }
-    let mut table = std::ptr::null_mut();
-    let mut count = 0;
-    let flags = qjs::JS_GPN_STRING_MASK.cast_signed();
-    // SAFETY: a live object, of which the engine says the names and how many there are.
-    // They are freed once the layout has them.
-    unsafe {
-      if qjs::JS_GetOwnPropertyNames(self.raw, &raw mut table, &raw mut count, object, flags) < 0 {
-        qjs::JS_FreeValue(self.raw, qjs::JS_GetException(self.raw));
-        return;
-      }
-      let members = count as usize;
-      if seen >= members * ALIKE_EACH && self.layouts.pays(members, left) {
-        let names: Vec<_> = (0..members).map(|index| (*table.add(index)).atom).collect();
-        self.layouts.hold(&names);
-      }
-      qjs::JS_FreePropertyEnum(self.raw, table, count);
+    if alike.is_none() {
+      *alike = self.alike.iter().find(|alike| self.begins(alike)).cloned();
     }
+    let value = match alike {
+      Some(known) => {
+        let known = Rc::clone(known);
+        self.object_like(&known, alike)
+      },
+      None if self.alike.len() < LAYOUTS => {
+        let mut names = Some(Vec::new());
+        self.at += 1;
+        let object = self.object_from(&mut names);
+        *alike = names.filter(|_| object.is_ok()).and_then(|names| self.learn(names));
+        object
+      },
+      None => self.object(),
+    };
+    self.stack.leave();
+    value
+  }
+
+  /// Whether the object that is next has the first name of `alike`.
+  fn begins(&self, alike: &Alike) -> bool {
+    let rest = &self.text[self.at + 1..];
+    let spaces = rest
+      .iter()
+      .take_while(|byte| matches!(byte, b' ' | b'\n' | b'\r' | b'\t'))
+      .count();
+    alike
+      .names
+      .first()
+      .is_some_and(|name| self.is_name(self.at + 1 + spaces, *name))
+  }
+
+  /// Whether `name` is at `at`, in quotes.
+  #[inline]
+  fn is_name(&self, at: usize, name: Place) -> bool {
+    let end = at + 1 + name.length;
+    self.text.get(end) == Some(&b'"')
+      && self.text[at] == b'"'
+      && self.text[at + 1..end] == self.text[name.start..name.start + name.length]
+  }
+
+  /// Remember an object's names, unless nothing may follow it.
+  fn learn(&mut self, names: Vec<(Place, qjs::JSAtom)>) -> Option<Rc<Alike>> {
+    self.space();
+    if names.is_empty() || self.peek() != b',' {
+      return None;
+    }
+    let (names, atoms): (Vec<_>, Vec<_>) = names.into_iter().unzip();
+    // SAFETY: names that the object just read has, which waits or is about to.
+    let layout = unsafe { Layout::new(self.raw, &atoms) }?;
+    let alike = Rc::new(Alike { names, atoms, layout });
+    self.alike.push(Rc::clone(&alike));
+    Some(alike)
+  }
+
+  /// An object that began like others. All its values are made first, and it at once if it
+  /// goes on like them. If not, `alike` is none after.
+  fn object_like(&mut self, known: &Alike, alike: &mut Option<Rc<Alike>>) -> Read<qjs::JSValue> {
+    self.at += 1;
+    let start = self.waiting.len();
+    let mut names = known.names.iter();
+    let mut is_over = false;
+    while !is_over && let Some(name) = names.next() {
+      self.space();
+      if !self.is_name(self.at, *name) {
+        break;
+      }
+      self.at += name.length + 2;
+      let value = self.member()?;
+      self.wait(value)?;
+      is_over = self.ends()?;
+    }
+    if !is_over || self.waiting.len() - start != known.names.len() {
+      *alike = None;
+      return self.object_after(known, start, is_over);
+    }
+    // SAFETY: the object takes the values, also when it cannot be made, so they do not wait
+    // any more.
+    let object = unsafe {
+      let object = known.layout.object(self.raw, &self.waiting[start..]);
+      self.waiting.set_len(start);
+      object
+    };
+    self.made(object)
+  }
+
+  /// The object whose first members, named as in `known`, wait from `start` on.
+  fn object_after(&mut self, known: &Alike, start: usize, is_over: bool) -> Read<qjs::JSValue> {
+    let object = self.made(unsafe { qjs::JS_NewObject(self.raw) })?;
+    self.wait(object)?;
+    self.waiting[start..].rotate_right(1);
+    for at in start + 1..self.waiting.len() {
+      let value = std::mem::replace(&mut self.waiting[at], qjs::JS_UNDEFINED);
+      self.define(object, known.atoms[at - start - 1], value)?;
+    }
+    self.waiting.truncate(start + 1);
+    if !is_over {
+      self.members(object, &mut None)?;
+    }
+    self.waiting.pop().ok_or(Unusual)
   }
 
   fn object(&mut self) -> Read<qjs::JSValue> {
     self.at += 1;
+    self.object_from(&mut None)
+  }
+
+  /// An object of which the brace was read. `names` gets its names, or is none after for
+  /// one that has a name with escapes in it.
+  fn object_from(&mut self, names: &mut Option<Vec<(Place, qjs::JSAtom)>>) -> Read<qjs::JSValue> {
     let object = self.made(unsafe { qjs::JS_NewObject(self.raw) })?;
     // Should the rest be unusual, it goes with those that wait.
     self.wait(object)?;
@@ -254,28 +356,53 @@ impl<'a, 'js> Reader<'a, 'js> {
     if self.peek() == b'}' {
       self.at += 1;
     } else {
-      loop {
-        self.space();
-        let name = self.name()?;
-        let is_put = self.member().map(|value| {
-          let flags = qjs::JS_PROP_C_W_E.cast_signed();
-          // SAFETY: the engine takes the reference of the value.
-          unsafe { qjs::JS_DefinePropertyValue(self.raw, object, name, value, flags) }
-        });
-        unsafe { qjs::JS_FreeAtom(self.raw, name) };
-        if is_put? < 0 {
-          self.made(qjs::JS_EXCEPTION)?;
-        }
-        self.space();
-        self.at += 1;
-        match self.text.get(self.at - 1) {
-          Some(b',') => {},
-          Some(b'}') => break,
-          _ => return Err(Unusual),
-        }
-      }
+      self.members(object, names)?;
     }
     self.waiting.pop().ok_or(Unusual)
+  }
+
+  /// Members up to the end of `object`, of which there has to be one.
+  fn members(&mut self, object: qjs::JSValue, names: &mut Option<Vec<(Place, qjs::JSAtom)>>) -> Read<()> {
+    loop {
+      self.space();
+      let start = self.at + 1;
+      let name = self.name()?;
+      if let Some(known) = names {
+        let length = self.at - start - 1;
+        if self.text[start..start + length].contains(&b'\\') {
+          *names = None;
+        } else {
+          known.push((Place { start, length }, name));
+        }
+      }
+      let is_put = self.member().and_then(|value| self.define(object, name, value));
+      unsafe { qjs::JS_FreeAtom(self.raw, name) };
+      is_put?;
+      if self.ends()? {
+        return Ok(());
+      }
+    }
+  }
+
+  /// Give `object` a member. The engine takes the reference of the value.
+  fn define(&mut self, object: qjs::JSValue, name: qjs::JSAtom, value: qjs::JSValue) -> Read<()> {
+    let flags = qjs::JS_PROP_C_W_E.cast_signed();
+    if unsafe { qjs::JS_DefinePropertyValue(self.raw, object, name, value, flags) } < 0 {
+      self.made(qjs::JS_EXCEPTION)?;
+    }
+    Ok(())
+  }
+
+  /// Whether the object is over with the member just read, or there is another.
+  #[inline]
+  fn ends(&mut self) -> Read<bool> {
+    self.space();
+    self.at += 1;
+    match self.text.get(self.at - 1) {
+      Some(b',') => Ok(false),
+      Some(b'}') => Ok(true),
+      _ => Err(Unusual),
+    }
   }
 
   /// What comes after a name.

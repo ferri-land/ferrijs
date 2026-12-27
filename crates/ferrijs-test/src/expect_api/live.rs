@@ -58,7 +58,7 @@ impl<'a, 'js> JsLive<'a, 'js> {
   }
 
   fn kind(&self) -> Class {
-    kind(self.ctx, self.as_ref())
+    kind(self.as_ref())
   }
 
   /// What it is called in, if it can be gone over.

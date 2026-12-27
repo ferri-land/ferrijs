@@ -20,7 +20,6 @@ use ferrijs_permissions::{Container, Permissions};
 use rquickjs::context::intrinsic;
 use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, Ctx, Module, Value};
 
-use crate::arena::{Watch, Watched};
 use crate::cancel::{Asked, Cancel};
 use crate::cluster::VmCluster;
 use crate::console::{ConsoleCapture, ConsoleSink};
@@ -422,7 +421,7 @@ impl Builder {
   }
 
   /// Minimal-footprint realm preset for high-density stateless scripting:
-  /// disables held arenas, console capture, timers, `process`, `require`,
+  /// disables console capture, timers, `process`, `require`,
   /// `fetch`, `Intl`, and N-API. Individual features can still be re-enabled
   /// after calling `.minimal()`.
   #[must_use]
@@ -934,9 +933,8 @@ impl Runtime {
     let gc_threshold = config.limits.gc_threshold;
     let vm_capacity = config.vm_capacity;
 
-    let (engine, vm, vm_shutdown, arenas) = if let Some(cluster) = cluster {
-      let (init_tx, init_rx) =
-        tokio::sync::oneshot::channel::<Result<(VmHandle, VmShutdown, Arc<Watch>), ScriptError>>();
+    let (engine, vm, vm_shutdown) = if let Some(cluster) = cluster {
+      let (init_tx, init_rx) = tokio::sync::oneshot::channel::<Result<(VmHandle, VmShutdown), ScriptError>>();
       let shard_timeout = Arc::clone(&timeout);
       let loop_timeout = Arc::clone(&timeout);
       cluster.submit_realm(move |shard_guard| async move {
@@ -946,7 +944,6 @@ impl Runtime {
         // `MiRealmAllocator`'s single-thread affinity contract.
         #[allow(unsafe_code)]
         let alloc = unsafe { crate::alloc::MiRealmAllocator::new_pinned() };
-        let (alloc, arenas) = Watched::new(alloc);
         let runtime = match AsyncRuntime::new_with_alloc(alloc) {
           Ok(rt) => rt,
           Err(e) => {
@@ -957,12 +954,8 @@ impl Runtime {
         runtime.set_memory_limit(memory_limit).await;
         runtime.set_max_stack_size(stack_limit).await;
         runtime.set_gc_threshold(gc_threshold).await;
-        let watched = Arc::clone(&arenas);
         runtime
-          .set_interrupt_handler(Some(Box::new(move || {
-            watched.settle();
-            shard_timeout.halts()
-          })))
+          .set_interrupt_handler(Some(Box::new(move || shard_timeout.halts())))
           .await;
         runtime
           .set_loader(
@@ -992,24 +985,23 @@ impl Runtime {
         let (handle, shutdown, rx, shutdown_rx) = vm_channel_pair(vm_capacity);
         let ended = handle.ended();
         let turns = Arc::clone(&loop_timeout);
-        if init_tx.send(Ok((handle, shutdown, Arc::clone(&arenas)))).is_err() {
+        if init_tx.send(Ok((handle, shutdown))).is_err() {
           drop(ctx);
           drop(runtime);
           return;
         }
-        drive_vm_loop(ctx, rx, shutdown_rx, arenas, turns, ended).await;
+        drive_vm_loop(ctx, rx, shutdown_rx, turns, ended).await;
         // Explicitly drop `runtime` here on the shard thread after `ctx` has
         // been dropped inside `drive_vm_loop`, so `JS_FreeRuntime` and
         // `mi_heap_delete` execute on the owning OS thread.
         drop(runtime);
       })?;
-      let (vm, vm_shutdown, arenas) = init_rx
+      let (vm, vm_shutdown) = init_rx
         .await
         .map_err(|_| ScriptError::internal("VmCluster shard dropped before initializing realm"))??;
-      (None, vm, vm_shutdown, arenas)
+      (None, vm, vm_shutdown)
     } else {
-      let (alloc, arenas) = Watched::new(crate::alloc::MiAllocator);
-      let runtime = AsyncRuntime::new_with_alloc(alloc)
+      let runtime = AsyncRuntime::new_with_alloc(crate::alloc::MiAllocator)
         .map_err(|e| ScriptError::internal(format!("rquickjs runtime init: {e}")))?;
 
       runtime.set_memory_limit(memory_limit).await;
@@ -1018,12 +1010,8 @@ impl Runtime {
 
       {
         let state = Arc::clone(&timeout);
-        let watched = Arc::clone(&arenas);
         runtime
-          .set_interrupt_handler(Some(Box::new(move || {
-            watched.settle();
-            state.halts()
-          })))
+          .set_interrupt_handler(Some(Box::new(move || state.halts())))
           .await;
       }
 
@@ -1056,14 +1044,8 @@ impl Runtime {
         config.napi && !matches!(config.permissions.permissions().ffi, ferrijs_permissions::Allow::None);
       #[cfg(not(feature = "napi"))]
       let may_load_addons = false;
-      let (vm, vm_shutdown) = spawn_vm_loop_with_capacity(
-        &ctx,
-        vm_capacity,
-        may_load_addons,
-        Arc::clone(&arenas),
-        Arc::clone(&timeout),
-      );
-      (Some(runtime), vm, vm_shutdown, arenas)
+      let (vm, vm_shutdown) = spawn_vm_loop_with_capacity(&ctx, vm_capacity, may_load_addons, Arc::clone(&timeout));
+      (Some(runtime), vm, vm_shutdown)
     };
 
     let base_console = Arc::new(Self::console_capture(&config, Instant::now()));
@@ -1148,7 +1130,7 @@ impl Runtime {
       })
     });
     let halts = Arc::clone(&timeout);
-    let blocks = arenas.blocks();
+    let blocks = ferrijs_std::utils::loose::Blocks(crate::alloc::free_block);
 
     let installed: Result<Result<(), ScriptError>, ScriptError> = vm_with!(vm => |ctx| {
       ferrijs_std::utils::userdata::keep(&ctx, VmHandleUd(ud_vm));
@@ -1181,8 +1163,6 @@ impl Runtime {
 
       let fail =
         |what: &str, e: rquickjs::Error| ScriptError::internal(format!("failed to install {what}: {}", thrown(&ctx, e)));
-      crate::realm::seed_random(&ctx).map_err(|e| fail("Math.random", e))?;
-      crate::realm::precise_date(&ctx).map_err(|e| fail("Date", e))?;
       if realm.lazy_globals {
         ferrijs_std::init_lazy(&ctx)
       } else {
@@ -1281,9 +1261,6 @@ impl Runtime {
         crate::realm::keep_only(&ctx, &language, only).map_err(|e| fail("the globals", e))?;
       }
       crate::realm::lockdown(&ctx, &realm).map_err(|e| fail("the realm lockdown", e))?;
-      if realm.pin_arenas {
-        arenas.begin(&ctx);
-      }
       Ok(())
     })
     .await;

@@ -552,36 +552,9 @@ fn set_immediate<'js, P: CallbackPolicy>(
   schedule::<P>(ctx, cb, Kind::Immediate, rest.0)
 }
 
-/// Call the deferred callback (args[0]) with the rest of the args, under
-/// `policy`, reporting a throw.
-fn deferred_call<P: CallbackPolicy>(policy: Option<&P>, args: &[Value<'_>]) {
-  let Some(inner) = args.first().and_then(|v| v.as_function().cloned()) else {
-    return;
-  };
-  let ctx = inner.ctx().clone();
-  let mut call_args = rquickjs::function::Args::new(ctx.clone(), args.len().saturating_sub(1));
-  let called = call_args
-    .push_args(args.iter().skip(1).cloned())
-    .and_then(|()| P::enter(&ctx, policy, || inner.call_arg::<()>(call_args)));
-  if let Err(error) = called {
-    crate::uncaught::report_error(&ctx, &error);
-  }
-}
-
-/// WHATWG `queueMicrotask(cb)`. A named generic fn so `Ctx`, the
-/// callback, and the wrapper share one `'js` (an inline closure would
-/// give each its own lifetime).
-fn queue_microtask<'js, P: CallbackPolicy>(ctx: Ctx<'js>, cb: Function<'js>) -> rquickjs::Result<()> {
-  match P::capture(&ctx) {
-    None => crate::uncaught::queue(&ctx, &cb, &[]),
-    Some(policy) => {
-      let policy = Some(policy);
-      let wrapper = Function::new(ctx.clone(), move |args: Rest<Value<'_>>| {
-        deferred_call::<P>(policy.as_ref(), &args.0);
-      })?;
-      wrapper.defer((cb,))
-    },
-  }
+/// WHATWG `queueMicrotask(cb)`. The engine carries the asynchronous context.
+fn queue_microtask<'js>(ctx: Ctx<'js>, cb: Function<'js>) -> rquickjs::Result<()> {
+  crate::uncaught::queue(&ctx, &cb, &[])
 }
 
 /// Install the timer globals, carrying `P` from registration to callback.
@@ -605,7 +578,7 @@ pub fn install<P: CallbackPolicy>(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
   // so a microtask it queued must carry the policy with it (same rule as
   // `setTimeout` / `setImmediate`).
   // Defined rather than set: the engine has one of its own, which is hidden.
-  let queue = rquickjs::object::Property::from(Func::from(queue_microtask::<P>));
+  let queue = rquickjs::object::Property::from(Func::from(queue_microtask));
   globals.prop("queueMicrotask", queue.writable().enumerable().configurable())?;
   Ok(())
 }

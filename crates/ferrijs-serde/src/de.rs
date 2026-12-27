@@ -17,15 +17,14 @@ use crate::err::{Error, Result, Step, one_of};
 use crate::utils::{as_key, string_lossy};
 use crate::{MAX_SAFE_INTEGER, MIN_SAFE_INTEGER};
 
-// Class IDs, for internal, deserialization purposes only.
-// FIXME: This can change since the ABI is not stable.
-// See https://github.com/quickjs-ng/quickjs/issues/758
-enum ClassId {
-  Number = 4,
-  String = 5,
-  Bool = 6,
-  BigInt = 35,
-}
+#[allow(clippy::unnecessary_cast)] // Microsoft's C has signed enums.
+const NUMBER: u32 = qjs::JSBuiltinClassID_JS_CLASS_NUMBER as u32;
+#[allow(clippy::unnecessary_cast)] // Microsoft's C has signed enums.
+const STRING: u32 = qjs::JSBuiltinClassID_JS_CLASS_STRING as u32;
+#[allow(clippy::unnecessary_cast)] // Microsoft's C has signed enums.
+const BOOL: u32 = qjs::JSBuiltinClassID_JS_CLASS_BOOLEAN as u32;
+#[allow(clippy::unnecessary_cast)] // Microsoft's C has signed enums.
+const BIG_INT: u32 = qjs::JSBuiltinClassID_JS_CLASS_BIG_INT as u32;
 
 /// `Deserializer` is a deserializer for [Value] values, implementing the `serde::Deserializer` trait.
 ///
@@ -271,7 +270,7 @@ impl<'de> de::Deserializer<'de> for &mut Deserializer<'de> {
       return self.deserialize_number(visitor);
     }
 
-    if get_class_id(&self.value) == ClassId::Number as u32 {
+    if get_class_id(&self.value) == NUMBER {
       let value_of = get_valueof(&self.value);
       if let Some(f) = value_of {
         let v = f.call((This(self.value.clone()),)).map_err(Error::new)?;
@@ -284,7 +283,7 @@ impl<'de> de::Deserializer<'de> for &mut Deserializer<'de> {
       return visitor.visit_bool(b);
     }
 
-    if get_class_id(&self.value) == ClassId::Bool as u32 {
+    if get_class_id(&self.value) == BOOL {
       let value_of = get_valueof(&self.value);
       if let Some(f) = value_of {
         let v = f.call((This(self.value.clone()),)).map_err(Error::new)?;
@@ -296,7 +295,7 @@ impl<'de> de::Deserializer<'de> for &mut Deserializer<'de> {
       return visitor.visit_unit();
     }
 
-    if get_class_id(&self.value) == ClassId::String as u32 {
+    if get_class_id(&self.value) == STRING {
       let value_of = get_to_string(&self.value);
       if let Some(f) = value_of {
         let v = f.call(((This(self.value.clone())),)).map_err(Error::new)?;
@@ -347,7 +346,7 @@ impl<'de> de::Deserializer<'de> for &mut Deserializer<'de> {
       }
     }
 
-    if get_class_id(&self.value) == ClassId::BigInt as u32 || self.value.is_big_int() {
+    if get_class_id(&self.value) == BIG_INT || self.value.is_big_int() {
       if let Some(f) = get_to_json(&self.value) {
         let v: Value<'_> = f.call((This(self.value.clone()),)).map_err(Error::new)?;
         self.value = v;
@@ -397,7 +396,7 @@ impl<'de> de::Deserializer<'de> for &mut Deserializer<'de> {
   where
     V: de::Visitor<'de>,
   {
-    if get_class_id(&self.value) == ClassId::String as u32
+    if get_class_id(&self.value) == STRING
       && let Some(f) = get_to_string(&self.value)
     {
       let v = f.call((This(self.value.clone()),)).map_err(Error::new)?;
@@ -558,13 +557,13 @@ impl<'de> de::MapAccess<'de> for MapAccess<'_, 'de> {
 
         let class_id = get_class_id(&v);
 
-        if class_id == ClassId::Bool as u32 || class_id == ClassId::Number as u32 {
+        if class_id == BOOL || class_id == NUMBER {
           let value_of = get_valueof(&v);
           if let Some(f) = value_of {
             let v = f.call((This(v.clone()),)).map_err(Error::new)?;
             self.de.current_kv = Some(v);
           }
-        } else if class_id == ClassId::String as u32 {
+        } else if class_id == STRING {
           let to_string = get_to_string(&v);
           if let Some(f) = to_string {
             let v = f.call((This(v.clone()),)).map_err(Error::new)?;
@@ -735,11 +734,11 @@ fn get_class_id(v: &Value<'_>) -> u32 {
 /// Ensures that the value can be stringified.
 fn ensure_supported(value: &Value<'_>) -> Result<bool> {
   let class_id = get_class_id(value);
-  if class_id == (ClassId::Bool as u32) || class_id == (ClassId::Number as u32) {
+  if class_id == BOOL || class_id == NUMBER {
     return Ok(true);
   }
 
-  if class_id == ClassId::BigInt as u32 {
+  if class_id == BIG_INT {
     return Err(Error::new(Exception::throw_type(value.ctx(), "BigInt not supported")));
   }
 

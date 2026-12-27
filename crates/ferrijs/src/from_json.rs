@@ -14,7 +14,7 @@ use std::ffi::c_char;
 use rquickjs::{Ctx, Value, qjs};
 use rustc_hash::FxHashMap;
 
-use ferrijs_std::utils::layout::Layouts;
+use ferrijs_std::utils::layout::Layout;
 
 /// The value for `json`, or the error the engine raised building it.
 pub(crate) fn convert<'js>(ctx: &Ctx<'js>, json: &serde_json::Value) -> rquickjs::Result<Value<'js>> {
@@ -22,7 +22,8 @@ pub(crate) fn convert<'js>(ctx: &Ctx<'js>, json: &serde_json::Value) -> rquickjs
     ctx: ctx.as_raw().as_ptr(),
     atoms: FxHashMap::default(),
     objects: 0,
-    layouts: unsafe { Layouts::new(ctx.as_raw().as_ptr()) },
+    rows: Vec::new(),
+    waiting: Vec::new(),
   };
   // SAFETY: the build runs on the thread holding `ctx`, and the value it
   // answers is a fresh reference handed to rquickjs to own.
@@ -47,7 +48,8 @@ pub(crate) fn convert_slice(ctx: &Ctx<'_>, items: &[serde_json::Value]) -> rquic
     ctx: ctx.as_raw().as_ptr(),
     atoms: FxHashMap::default(),
     objects: 0,
-    layouts: unsafe { Layouts::new(ctx.as_raw().as_ptr()) },
+    rows: Vec::new(),
+    waiting: Vec::new(),
   };
   unsafe { builder.array(items) }.ok_or(rquickjs::Error::Exception)
 }
@@ -59,11 +61,32 @@ struct Builder<'a> {
   /// key to repeat, and the map would cost it more than it saves.
   atoms: FxHashMap<&'a str, qjs::JSAtom>,
   objects: usize,
-  layouts: Layouts,
+  /// The layouts that rows of an array had.
+  rows: Vec<Row<'a>>,
+  /// The members of the rows that are being built, those of the innermost last.
+  waiting: Vec<qjs::JSValue>,
+}
+
+/// So many layouts are remembered: a document has few that repeat.
+const ROWS: usize = 8;
+
+struct Row<'a> {
+  keys: Vec<&'a str>,
+  layout: std::rc::Rc<Layout>,
+}
+
+impl Row<'_> {
+  fn fits(&self, map: &serde_json::Map<String, serde_json::Value>) -> bool {
+    self.keys.len() == map.len() && self.keys.iter().zip(map.keys()).all(|(key, name)| *key == name)
+  }
 }
 
 impl Drop for Builder<'_> {
   fn drop(&mut self) {
+    for value in self.waiting.drain(..) {
+      // SAFETY: a value that no object took.
+      unsafe { qjs::JS_FreeValue(self.ctx, value) }
+    }
     for atom in self.atoms.values() {
       // SAFETY: each atom here was created by this builder.
       unsafe { qjs::JS_FreeAtom(self.ctx, *atom) }
@@ -88,10 +111,10 @@ impl<'a> Builder<'a> {
       return None;
     };
     if len <= STACK_CAP {
-      unsafe { self.hold_layout(items) };
+      let mut row = unsafe { self.row_of(items) };
       let mut buf = [qjs::JS_UNDEFINED; STACK_CAP];
       for (i, item) in items.iter().enumerate() {
-        let Some(el) = (unsafe { self.value(item) }) else {
+        let Some(el) = (unsafe { self.item(item, &mut row) }) else {
           for v in &buf[..i] {
             if unsafe { qjs::JS_VALUE_HAS_REF_COUNT(*v) } {
               unsafe { qjs::JS_FreeValue(self.ctx, *v) };
@@ -105,10 +128,10 @@ impl<'a> Builder<'a> {
       let arr = unsafe { qjs::JS_NewArrayFrom(self.ctx, count, buf.as_ptr()) };
       return (!exception(arr)).then_some(arr);
     }
-    unsafe { self.hold_layout(items) };
+    let mut row = unsafe { self.row_of(items) };
     let mut buf = Vec::with_capacity(len);
     for item in items {
-      let Some(el) = (unsafe { self.value(item) }) else {
+      let Some(el) = (unsafe { self.item(item, &mut row) }) else {
         for v in buf {
           if unsafe { qjs::JS_VALUE_HAS_REF_COUNT(v) } {
             unsafe { qjs::JS_FreeValue(self.ctx, v) };
@@ -122,13 +145,18 @@ impl<'a> Builder<'a> {
     (!exception(arr)).then_some(arr)
   }
 
-  /// Hold the layout of the first of `items`, which those after it mostly share.
-  unsafe fn hold_layout(&mut self, items: &'a [serde_json::Value]) {
-    let Some(first) = items.first().and_then(|item| item.as_object()) else {
-      return;
-    };
-    if !self.layouts.pays(first.len(), items.len()) {
-      return;
+  /// The place in `rows` of the layout of the first of `items`, which those after it mostly
+  /// share.
+  unsafe fn row_of(&mut self, items: &'a [serde_json::Value]) -> Option<usize> {
+    let first = items.first()?.as_object()?;
+    if items.len() < 2 || first.is_empty() {
+      return None;
+    }
+    if let Some(known) = self.rows.iter().position(|row| row.fits(first)) {
+      return Some(known);
+    }
+    if self.rows.len() == ROWS {
+      return None;
     }
     let mut names = Vec::with_capacity(first.len());
     for key in first.keys() {
@@ -138,7 +166,7 @@ impl<'a> Builder<'a> {
         let name = unsafe { qjs::JS_NewAtomLen(self.ctx, key.as_ptr().cast::<c_char>(), key.len() as _) };
         if name == qjs::JS_ATOM_NULL {
           unsafe { qjs::JS_FreeValue(self.ctx, qjs::JS_GetException(self.ctx)) };
-          return;
+          return None;
         }
         self.atoms.insert(key.as_str(), name);
         name
@@ -147,7 +175,40 @@ impl<'a> Builder<'a> {
     }
     // The first object finds its names already there as well.
     self.objects += 1;
-    unsafe { self.layouts.hold(&names) };
+    // SAFETY: names that the builder keeps in use.
+    let layout = std::rc::Rc::new(unsafe { Layout::new(self.ctx, &names) }?);
+    let keys = first.keys().map(String::as_str).collect();
+    self.rows.push(Row { keys, layout });
+    Some(self.rows.len() - 1)
+  }
+
+  /// An item of an array whose objects were like `row` so far.
+  #[inline]
+  unsafe fn item(&mut self, item: &'a serde_json::Value, row: &mut Option<usize>) -> Option<qjs::JSValue> {
+    let (Some(at), Some(map)) = (*row, item.as_object()) else {
+      return unsafe { self.value(item) };
+    };
+    if !self.rows[at].fits(map) {
+      *row = self.rows.iter().position(|row| row.fits(map)).or(*row);
+      if *row == Some(at) {
+        return unsafe { self.value(item) };
+      }
+    }
+    let layout = std::rc::Rc::clone(&self.rows[row.unwrap_or(at)].layout);
+    let start = self.waiting.len();
+    for member in map.values() {
+      // What waits is let go of with the builder, should this fail.
+      let value = unsafe { self.value(member) }?;
+      self.waiting.push(value);
+    }
+    // SAFETY: the object takes the values, also when it cannot be made, so they do not wait
+    // any more.
+    let object = unsafe {
+      let object = layout.object(self.ctx, &self.waiting[start..]);
+      self.waiting.set_len(start);
+      object
+    };
+    (!exception(object)).then_some(object)
   }
 
   /// A new reference to the value for `json`; `None` with an exception

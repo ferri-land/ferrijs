@@ -1,19 +1,19 @@
 //! `node:async_hooks`, and the context it carries from a callback's
 //! registration to its call.
 //!
-//! Timers and microtasks keep it through [`Frame`], promises through `follow`.
-//! Where nothing carries it, a store reads as unset, and never as the store of
-//! whatever ran before.
-
-mod follow;
-
-pub(crate) use follow::{behind, constructor_of, unwatched};
+//! The engine carries it through promises and microtasks, timers keep it through
+//! [`Frame`]. Where nothing carries it, a store reads as unset, and never as the
+//! store of whatever ran before.
+//!
+//! A frame is `undefined`, or an array of each storage followed by its store.
+//! Setting a store makes a new one, so that holding a frame is all it takes to
+//! come back to it. Only `disable` changes one, as in Node.
 
 use std::cell::{Cell, RefCell};
 
 use rquickjs::function::Constructor;
 use rquickjs::object::Property;
-use rquickjs::{Array, Ctx, Function, JsLifetime, Object, Persistent, Result, Value};
+use rquickjs::{Array, Ctx, Function, JsLifetime, Object, Persistent, Result, Value, qjs};
 
 use crate::node::bundled::bundled_module;
 use crate::node::{check, coded, render::text_of};
@@ -22,10 +22,6 @@ use crate::web::timers::CallbackPolicy;
 
 /// What a realm that loaded the module keeps.
 struct Current<'js> {
-  /// The frame in force: `undefined`, or an array of each storage followed by
-  /// its store. Setting a store makes a new one, so that holding a frame is all
-  /// it takes to come back to it. Only `disable` changes one, as in Node.
-  frame: RefCell<Value<'js>>,
   last_id: Cell<i32>,
   /// The resource whose scope is running, and the one that made it.
   running: RefCell<(Value<'js>, Value<'js>)>,
@@ -51,17 +47,23 @@ unsafe impl<'js> JsLifetime<'js> for Current<'js> {
   type Changed<'to> = Current<'to>;
 }
 
-fn current<'js>(ctx: &Ctx<'js>) -> Value<'js> {
-  ctx.userdata::<Current<'js>>().map_or_else(
-    || Value::new_undefined(ctx.clone()),
-    |current| current.frame.borrow().clone(),
-  )
+/// The frame in force, `undefined` where there is none.
+#[allow(unsafe_code)]
+pub(crate) fn frame<'js>(ctx: &Ctx<'js>) -> Value<'js> {
+  // SAFETY: a live context. The engine gives a reference of its own.
+  unsafe {
+    let runtime = qjs::JS_GetRuntime(ctx.as_raw().as_ptr());
+    Value::from_raw(ctx.clone(), qjs::JS_GetAsyncContext(runtime))
+  }
 }
 
+#[allow(unsafe_code)]
 fn swap<'js>(ctx: &Ctx<'js>, frame: Value<'js>) -> Value<'js> {
-  match ctx.userdata::<Current<'js>>() {
-    Some(current) => current.frame.replace(frame),
-    None => frame,
+  // SAFETY: as above. The engine takes the reference made here and gives up the one it had.
+  unsafe {
+    let raw = ctx.as_raw().as_ptr();
+    let frame = qjs::JS_DupValue(raw, frame.as_raw());
+    Value::from_raw(ctx.clone(), qjs::JS_SwapAsyncContext(qjs::JS_GetRuntime(raw), frame))
   }
 }
 
@@ -70,11 +72,6 @@ fn keys<'js>(ctx: &Ctx<'js>) -> Result<Keys<'js>> {
     .userdata::<Current<'js>>()
     .map(|current| current.keys.clone())
     .ok_or_else(|| rquickjs::Exception::throw_internal(ctx, "async_hooks is not loaded"))
-}
-
-/// The frame in force, `undefined` where there is none.
-pub(crate) fn frame<'js>(ctx: &Ctx<'js>) -> Value<'js> {
-  current(ctx)
 }
 
 /// Run `body` in a frame.
@@ -92,9 +89,8 @@ pub struct Frame(Persistent<Value<'static>>);
 impl CallbackPolicy for Frame {
   #[inline]
   fn capture(ctx: &Ctx<'_>) -> Option<Self> {
-    let current = ctx.userdata::<Current<'_>>()?;
-    let frame = current.frame.borrow();
-    (!frame.is_undefined()).then(|| Self(Persistent::save(ctx, frame.clone())))
+    let frame = frame(ctx);
+    (!frame.is_undefined()).then(|| Self(Persistent::save(ctx, frame)))
   }
 
   fn enter<R>(ctx: &Ctx<'_>, policy: Option<&Self>, f: impl FnOnce() -> R) -> R {
@@ -136,8 +132,7 @@ fn place<'js>(frame: &Value<'js>, storage: &Value<'js>) -> Result<Option<usize>>
 
 /// Make a frame that is the one in force but for `storage`, and enter it.
 fn enter_with<'js>(ctx: &Ctx<'js>, storage: &Value<'js>, store: Value<'js>) -> Result<()> {
-  follow::follow(ctx)?;
-  let outer = current(ctx);
+  let outer = frame(ctx);
   let frame = Array::new(ctx.clone())?;
   if let Some(outer) = outer.as_array() {
     for at in 0..outer.len() {
@@ -199,7 +194,7 @@ fn make_resource<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
     id
   });
   let keys = keys(ctx)?;
-  made.prop(keys.frame, Property::from(current(ctx)))?;
+  made.prop(keys.frame, Property::from(frame(ctx)))?;
   made.set(keys.id, id)?;
   made.set(keys.trigger, trigger)?;
   call.answer(made)
@@ -304,7 +299,7 @@ fn make_storage<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
 }
 
 fn stored<'js>(ctx: &Ctx<'js>, storage: &Value<'js>) -> Result<Value<'js>> {
-  let frame = current(ctx);
+  let frame = frame(ctx);
   match (place(&frame, storage)?, frame.as_array()) {
     (Some(at), Some(frame)) => frame.get(at),
     _ => match storage.as_object() {
@@ -318,7 +313,7 @@ fn stored<'js>(ctx: &Ctx<'js>, storage: &Value<'js>) -> Result<Value<'js>> {
 #[allow(unsafe_code)]
 fn same(ctx: &Ctx<'_>, one: &Value<'_>, other: &Value<'_>) -> bool {
   // SAFETY: two live values of this context, only looked at.
-  unsafe { rquickjs::qjs::JS_IsSameValue(ctx.as_raw().as_ptr(), one.as_raw(), other.as_raw()) }
+  unsafe { qjs::JS_IsSameValue(ctx.as_raw().as_ptr(), one.as_raw(), other.as_raw()) }
 }
 
 fn run<'js>(
@@ -333,15 +328,15 @@ fn run<'js>(
   if same(ctx, &prior, &store) {
     return apply(body, &null, args);
   }
-  let outer = current(ctx);
+  let outer = frame(ctx);
   enter_with(ctx, storage, store)?;
-  let frame = current(ctx);
+  let entered = frame(ctx);
   let size = |frame: &Value<'js>| frame.as_array().map_or(0, Array::len);
-  let entered = size(&frame);
+  let count = size(&entered);
   let answer = apply(body, &null, args);
   finally(ctx, answer, || {
     // What the body changed for others is kept.
-    if current(ctx) == frame && size(&frame) == entered {
+    if frame(ctx) == entered && size(&entered) == count {
       swap(ctx, outer);
       return Ok(());
     }
@@ -360,18 +355,14 @@ const STORAGE: &[(&str, i32, crate::utils::native::Native)] = &[
   ("enterWith", 1, |call| {
     let ctx = call.ctx();
     enter_with(ctx, &call.this(), call.arg(0))?;
-    // It is for what the script does from here on, and not for another task.
-    let over = native(ctx, "", 0, &[], |call| {
-      let nothing = call.undefined()?;
-      swap(call.ctx(), nothing.clone());
-      Ok(nothing)
-    })?;
-    crate::uncaught::queue(ctx, &over, &[])?;
+    // It is for what the script does from here on, and not for another task: the engine
+    // ends it with the next job, so there has to be one.
+    crate::uncaught::tick(ctx, |_, _| Ok(()), &[])?;
     call.undefined()
   }),
   ("getStore", 0, |call| stored(call.ctx(), &call.this())),
   ("disable", 0, |call| {
-    let frame = current(call.ctx());
+    let frame = frame(call.ctx());
     if let (Some(at), Some(frame)) = (place(&frame, &call.this())?, frame.as_array()) {
       let end = frame.len();
       frame.set(at - 1, frame.get::<Value<'_>>(end - 2)?)?;
@@ -450,7 +441,6 @@ fn build<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
   crate::utils::userdata::keep(
     ctx,
     Current {
-      frame: RefCell::new(Value::new_undefined(ctx.clone())),
       last_id: Cell::new(1),
       running: RefCell::new((Value::new_int(ctx.clone(), 1), Value::new_int(ctx.clone(), 0))),
       keys: Keys {

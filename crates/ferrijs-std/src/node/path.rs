@@ -373,7 +373,8 @@ pub(crate) fn received(ctx: &Ctx<'_>, value: &Value<'_>) -> String {
     return format!("function {name}");
   }
   if let Some(object) = value.as_object() {
-    let constructor = super::async_context::constructor_of(object)
+    let constructor = object
+      .get::<_, Value<'_>>(rquickjs::atom::PredefinedAtom::Constructor)
       .ok()
       .and_then(Value::into_object)
       .and_then(|constructor| constructor.get::<_, Option<String>>("name").ok().flatten());

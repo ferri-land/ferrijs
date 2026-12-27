@@ -131,7 +131,7 @@ impl<'c, 'js> Cloning<'c, 'js> {
   }
 
   fn object(&mut self, value: Ref<'_, 'c>) -> Result<Own<'c>> {
-    let kind = class_of(self.ctx, value.raw());
+    let kind = class_of(value.raw());
     if value.is_array() {
       let list = self.engine.list(&[])?;
       let list = self.remember(value, list);

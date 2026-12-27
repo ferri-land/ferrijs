@@ -524,7 +524,7 @@ pub(crate) fn message<'js>(ctx: &Ctx<'js>, value: &Value<'js>, given: &Given<'js
     } else {
       None
     };
-    let copy = if loose::can_move(ctx, buffer)? {
+    let copy = if loose::can_move(ctx, buffer) {
       None
     } else {
       Some(copied(ctx, buffer.clone())?)

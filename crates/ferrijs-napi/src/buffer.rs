@@ -89,17 +89,9 @@ unsafe fn wrap_arraybuffer_as_buffer(
 }
 
 /// Whether `val` is a `SharedArrayBuffer`.
-unsafe fn is_shared_buffer(env: &mut NapiEnv, val: qjs::JSValue) -> Result<bool, napi_status> {
-  let class = if let Some(class) = env.shared_buffer_class_id {
-    class
-  } else {
-    let sample = unsafe { new_shared_buffer(env, 0)? };
-    let class = unsafe { qjs::JS_GetClassID(sample) };
-    unsafe { qjs::JS_FreeValue(env.ctx, sample) };
-    env.shared_buffer_class_id = Some(class);
-    class
-  };
-  Ok(unsafe { qjs::JS_GetClassID(val) } == class)
+fn is_shared_buffer(val: qjs::JSValue) -> bool {
+  // SAFETY: reads the class of a live value.
+  unsafe { qjs::JS_GetClassID(val) == qjs::JSBuiltinClassID_JS_CLASS_SHARED_ARRAY_BUFFER as qjs::JSClassID }
 }
 
 unsafe fn new_shared_buffer(env: &mut NapiEnv, byte_length: usize) -> Result<qjs::JSValue, napi_status> {
@@ -110,8 +102,9 @@ unsafe fn new_shared_buffer(env: &mut NapiEnv, byte_length: usize) -> Result<qjs
 }
 
 /// Whether a typed array or a `DataView` can be made over `val`.
-unsafe fn is_any_buffer(env: &mut NapiEnv, val: qjs::JSValue) -> Result<bool, napi_status> {
-  Ok(unsafe { qjs::JS_IsArrayBuffer(val) || is_shared_buffer(env, val)? })
+fn is_any_buffer(val: qjs::JSValue) -> bool {
+  // SAFETY: reads the class of a live value.
+  unsafe { qjs::JS_IsArrayBuffer(val) || is_shared_buffer(val) }
 }
 
 fn size_value(size: usize) -> qjs::JSValue {
@@ -301,13 +294,8 @@ pub unsafe extern "C" fn node_api_is_sharedarraybuffer(
   let env = check_env!(env);
   check_arg!(env, result);
   let val = read_val!(env, value);
-  match unsafe { is_shared_buffer(env, val) } {
-    Ok(shared) => {
-      unsafe { *result = shared };
-      Status::napi_ok
-    },
-    Err(status) => status,
-  }
+  unsafe { *result = is_shared_buffer(val) };
+  Status::napi_ok
 }
 
 #[unsafe(no_mangle)]
@@ -405,10 +393,8 @@ pub unsafe extern "C" fn napi_get_arraybuffer_info(
 ) -> napi_status {
   let env = check_env!(env);
   let val = read_val!(env, arraybuffer);
-  match unsafe { is_any_buffer(env, val) } {
-    Ok(true) => {},
-    Ok(false) => return env.set_last_error(Status::napi_invalid_arg),
-    Err(status) => return status,
+  if !is_any_buffer(val) {
+    return env.set_last_error(Status::napi_invalid_arg);
   }
   let mut size: qjs::size_t = 0;
   let ptr = unsafe { qjs::JS_GetArrayBuffer(env.ctx, &raw mut size, val) };
@@ -572,10 +558,8 @@ pub unsafe extern "C" fn node_api_create_buffer_from_arraybuffer(
   let env = preamble!(env);
   check_arg!(env, result);
   let ab = read_val!(env, arraybuffer);
-  match unsafe { is_any_buffer(env, ab) } {
-    Ok(true) => {},
-    Ok(false) => return env.set_last_error(Status::napi_arraybuffer_expected),
-    Err(status) => return status,
+  if !is_any_buffer(ab) {
+    return env.set_last_error(Status::napi_arraybuffer_expected);
   }
   let buf = match unsafe { wrap_arraybuffer_as_buffer(env, ab, byte_offset, byte_length) } {
     Ok(b) => b,
@@ -669,10 +653,8 @@ pub unsafe extern "C" fn napi_create_typedarray(
   let env = preamble!(env);
   check_arg!(env, result);
   let ab = read_val!(env, arraybuffer);
-  match unsafe { is_any_buffer(env, ab) } {
-    Ok(true) => {},
-    Ok(false) => return env.set_last_error(Status::napi_invalid_arg),
-    Err(status) => return status,
+  if !is_any_buffer(ab) {
+    return env.set_last_error(Status::napi_invalid_arg);
   }
   let Some((qjs_type, element)) = napi_to_qjs_typedarray(type_) else {
     return env.set_last_error(Status::napi_invalid_arg);
@@ -780,10 +762,8 @@ pub unsafe extern "C" fn napi_create_dataview(
   let env = preamble!(env);
   check_arg!(env, result);
   let ab = read_val!(env, arraybuffer);
-  match unsafe { is_any_buffer(env, ab) } {
-    Ok(true) => {},
-    Ok(false) => return env.set_last_error(Status::napi_invalid_arg),
-    Err(status) => return status,
+  if !is_any_buffer(ab) {
+    return env.set_last_error(Status::napi_invalid_arg);
   }
   if !unsafe { fits(env, ab, byte_offset, Some(byte_length)) } {
     return unsafe {

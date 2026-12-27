@@ -167,15 +167,7 @@ fn listen<'js>(ctx: &Ctx<'js>, value: &Value<'js>, outcome: &Outcome<'js>) -> Re
   let held = [id.by_ref(), routine.by_ref()];
   let kept = native_raw(engine, c"", 1, &held, |call| tell(&call, true))?;
   let broken = native_raw(engine, c"", 1, &held, |call| tell(&call, false))?;
-  // Through the script's `then` when there is a context to carry: that is what
-  // carries it.
-  if crate::node::async_context::frame(ctx).is_undefined() {
-    promise.by_ref().then(kept.by_ref(), broken.by_ref())?;
-  } else {
-    let promise: rquickjs::Object<'js> = promise.into_value(ctx).get()?;
-    let then: Value<'js> = promise.get("then")?;
-    Ref::of(&then).call(Ref::of(promise.as_value()), &[kept.by_ref(), broken.by_ref()])?;
-  }
+  promise.by_ref().then(kept.by_ref(), broken.by_ref())?;
   Ok(())
 }
 

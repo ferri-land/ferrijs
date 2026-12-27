@@ -189,13 +189,7 @@ fn wait(k: K<'_, '_>, record: &Rec<'_>, promise: Ref<'_, '_>, then: Settled) -> 
     with!(call, k, fail(k, &k.recorded(&call)?, call.arg_ref(0))?);
     call.undefined()
   })?;
-  if crate::node::async_context::frame(k.ctx).is_undefined() {
-    promise.by_ref().then(kept.by_ref(), broken.by_ref())?;
-  } else {
-    promise
-      .by_ref()
-      .invoke(k.s.n.then.id(), &[kept.by_ref(), broken.by_ref()])?;
-  }
+  promise.by_ref().then(kept.by_ref(), broken.by_ref())?;
   Ok(())
 }
 

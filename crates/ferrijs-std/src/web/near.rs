@@ -11,7 +11,6 @@ use rustc_hash::FxHashMap;
 
 use super::common;
 use super::wire::{LAYOUT_NAMES, LAYOUTS, Written, run, tag};
-use crate::node::util::types::{Class as Kind, class_of};
 use crate::utils::chars::Text;
 use crate::utils::inside::Inside;
 use crate::utils::raw::{Engine, Id, Ref, Stack};
@@ -29,11 +28,10 @@ const ONCE: u32 = u32::MAX;
 struct Near<'a, 'c, 'js> {
   ctx: &'c Ctx<'js>,
   engine: Engine<'c>,
-  inside: Inside,
   to: &'a mut Written,
   stack: Stack<'c>,
-  /// How many names each has.
-  layouts: Vec<usize>,
+  /// How many there are.
+  layouts: usize,
   by_place: FxHashMap<usize, usize>,
   /// The layout of the last object, and its number.
   last: (usize, usize),
@@ -43,17 +41,13 @@ struct Near<'a, 'c, 'js> {
 
 /// Write `value`, unless it takes care to. Then `to` is as it was.
 pub(super) fn write<'js>(ctx: &Ctx<'js>, to: &mut Written, value: &Value<'js>) -> Result<bool> {
-  let Some(inside) = Inside::of(ctx)? else {
-    return Ok(false);
-  };
   let engine = Engine::new(ctx);
   let mut near = Near {
     ctx,
     engine,
-    inside,
     to,
     stack: Stack::new(engine),
-    layouts: Vec::new(),
+    layouts: 0,
     by_place: FxHashMap::default(),
     last: (0, 0),
     texts: [(0, ONCE); TEXTS],
@@ -75,6 +69,11 @@ pub(super) fn write<'js>(ctx: &Ctx<'js>, to: &mut Written, value: &Value<'js>) -
 
 fn give_up<T>() -> Result<T> {
   Err(Error::Unknown)
+}
+
+#[inline]
+fn inside(object: Ref<'_, '_>) -> Result<Inside> {
+  Inside::of(object.engine(), object).ok_or(Error::Unknown)
 }
 
 impl<'c> Near<'_, 'c, '_> {
@@ -131,17 +130,11 @@ impl<'c> Near<'_, 'c, '_> {
   }
 
   fn object(&mut self, value: Ref<'_, 'c>, own: i32) -> Result<()> {
-    // SAFETY: a live object. All references but one are ours, which is its only holder's.
-    #[allow(unsafe_code)]
-    let (layout, is_single) = unsafe {
-      let raw = value.raw();
-      (
-        self.inside.layout(raw),
-        self.inside.holders(raw) == own.saturating_add(1),
-      )
-    };
-    let is_row = self.inside.is_row(layout);
-    if !is_row && class_of(self.ctx, value.raw()) != Kind::Object {
+    let inside = inside(value)?;
+    // All references but one are ours, which is its only holder's.
+    let is_single = inside.holders() == own.saturating_add(1);
+    let is_row = inside.is_row();
+    if !is_row && !inside.is_ordinary() {
       return give_up();
     }
     if is_single {
@@ -151,21 +144,22 @@ impl<'c> Near<'_, 'c, '_> {
     }
     self.stack.enter()?;
     let written = if is_row {
-      self.row(value)
+      self.row(inside)
     } else {
-      self.laid_out(value, layout)
+      self.laid_out(value, inside)
     };
     self.stack.leave();
     written
   }
 
-  fn laid_out(&mut self, value: Ref<'_, 'c>, layout: usize) -> Result<()> {
+  fn laid_out(&mut self, value: Ref<'_, 'c>, inside: Inside) -> Result<()> {
+    let layout = inside.layout();
     let number = if self.last.0 == layout {
       self.last.1
     } else if let Some(known) = self.by_place.get(&layout) {
       *known
     } else {
-      match self.learn(value, layout)? {
+      match self.learn(value, inside)? {
         Some(number) => number,
         None => return self.named(value),
       }
@@ -174,7 +168,7 @@ impl<'c> Near<'_, 'c, '_> {
     self.tagged(tag::LAID_OUT, number)?;
     // SAFETY: a layout that was found to be plain. Nothing runs that could change it.
     #[allow(unsafe_code)]
-    let slots = unsafe { self.inside.slots(value.raw(), self.layouts[number]) };
+    let slots = unsafe { inside.slots() };
     for slot in slots {
       self.stored(*slot)?;
     }
@@ -182,15 +176,16 @@ impl<'c> Near<'_, 'c, '_> {
   }
 
   /// Write what a layout is, if it is one to remember.
-  fn learn(&mut self, value: Ref<'_, 'c>, layout: usize) -> Result<Option<usize>> {
-    let number = self.layouts.len();
+  fn learn(&mut self, value: Ref<'_, 'c>, inside: Inside) -> Result<Option<usize>> {
+    let layout = inside.layout();
+    let number = self.layouts;
     if number < LAYOUTS
       && let Some(known) = common::posted(self.ctx, layout)
     {
       self.tagged(tag::COMMON_LAYOUT, known.number as usize)?;
       self.to.number(self.ctx, known.names.len() as u64)?;
       self.to.raw(self.ctx, &known.names)?;
-      self.layouts.push(known.count);
+      self.layouts += 1;
       self.by_place.insert(layout, number);
       return Ok(Some(number));
     }
@@ -203,14 +198,12 @@ impl<'c> Near<'_, 'c, '_> {
         return give_up();
       }
     }
-    // SAFETY: as in `object`. One that was only made as it was asked for is another now.
-    #[allow(unsafe_code)]
-    if unsafe { self.inside.layout(value.raw()) } != layout {
+    // One that was only made as it was asked for is another now.
+    let inside = self::inside(value)?;
+    if inside.layout() != layout {
       return give_up();
     }
-    // SAFETY: a live object.
-    #[allow(unsafe_code)]
-    if !unsafe { self.inside.is_plain(value.raw(), &keys) } {
+    if !inside.is_plain(&keys) {
       return Ok(None);
     }
     self.to.tag(self.ctx, tag::LAYOUT)?;
@@ -219,8 +212,8 @@ impl<'c> Near<'_, 'c, '_> {
     for id in keys.iter() {
       self.name(id)?;
     }
-    common::learn(self.ctx, self.inside, layout, &keys, &self.to.bytes[start..])?;
-    self.layouts.push(keys.len());
+    common::learn(self.ctx, value, inside, &self.to.bytes[start..]);
+    self.layouts += 1;
     self.by_place.insert(layout, number);
     Ok(Some(number))
   }
@@ -252,10 +245,10 @@ impl<'c> Near<'_, 'c, '_> {
   }
 
   /// An array with its items in a row, in runs of a kind.
-  fn row(&mut self, value: Ref<'_, 'c>) -> Result<()> {
+  fn row(&mut self, inside: Inside) -> Result<()> {
     // SAFETY: an array of that layout. Nothing runs that could change it.
     #[allow(unsafe_code)]
-    let (items, length) = unsafe { (self.inside.items(value.raw()), self.inside.slots(value.raw(), 1)[0]) };
+    let (items, length) = unsafe { (inside.items(), inside.slots()[0]) };
     // SAFETY: a value, of which the tag is looked at first.
     #[allow(unsafe_code)]
     let length =

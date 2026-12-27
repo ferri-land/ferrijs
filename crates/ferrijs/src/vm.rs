@@ -23,7 +23,6 @@
 //! loop future never completes, every wake — schedular queue slot,
 //! spawner `listen`, channel recv — always targets a live task.
 
-use crate::arena::Watch;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -352,7 +351,7 @@ pub struct VmShutdown {
 pub fn spawn_vm_loop(ctx: &AsyncContext) -> (VmHandle, VmShutdown) {
   {
     let turns = Arc::new(TimeoutState::new(Arc::new(crate::limits::NeverParked), None));
-    spawn_vm_loop_with_capacity(ctx, DEFAULT_VM_CAPACITY, false, Arc::default(), turns)
+    spawn_vm_loop_with_capacity(ctx, DEFAULT_VM_CAPACITY, false, turns)
   }
 }
 
@@ -384,7 +383,6 @@ pub(crate) async fn drive_vm_loop(
   loop_ctx: AsyncContext,
   mut rx: tokio::sync::mpsc::UnboundedReceiver<VmMessage>,
   mut shutdown_rx: tokio::sync::oneshot::Receiver<()>,
-  arenas: Arc<Watch>,
   turns: Arc<TimeoutState>,
   ended: Arc<Ended>,
 ) {
@@ -441,7 +439,6 @@ pub(crate) async fn drive_vm_loop(
               return Poll::Ready(());
             }
           }
-          arenas.settle();
           std::pin::Pin::new(&mut shutdown_rx).poll(cx).map(|_| ())
         }) => break,
       }
@@ -492,11 +489,10 @@ pub(crate) fn spawn_vm_loop_with_capacity(
   ctx: &AsyncContext,
   capacity: usize,
   may_load_addons: bool,
-  arenas: Arc<Watch>,
   turns: Arc<TimeoutState>,
 ) -> (VmHandle, VmShutdown) {
   let (handle, shutdown, rx, shutdown_rx) = vm_channel_pair(capacity);
-  let vm_loop = drive_vm_loop(ctx.clone(), rx, shutdown_rx, arenas, turns, handle.ended());
+  let vm_loop = drive_vm_loop(ctx.clone(), rx, shutdown_rx, turns, handle.ended());
   #[cfg(feature = "napi")]
   if may_load_addons && tokio::runtime::Handle::current().runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
   {

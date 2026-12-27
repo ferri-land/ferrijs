@@ -279,8 +279,8 @@ const FAIL: Native = |call| {
 
 // ---- what is thrown
 
-fn is_regexp(ctx: &Ctx<'_>, value: &Value<'_>) -> bool {
-  class_of(ctx, value.as_raw()) == Kind::RegExp
+fn is_regexp(value: &Value<'_>) -> bool {
+  class_of(value.as_raw()) == Kind::RegExp
 }
 
 fn fits<'js>(ctx: &Ctx<'js>, regexp: &Value<'js>, text: &Value<'js>) -> Result<bool> {
@@ -322,7 +322,7 @@ fn parts<'js>(ctx: &Ctx<'js>, of: &Object<'js>, names: &[String], actual: Option
     let mut value: Value<'js> = of.get(name.as_str())?;
     if let Some(actual) = actual {
       let own: Value<'js> = actual.get(name.as_str())?;
-      if own.is_string() && is_regexp(ctx, &value) && fits(ctx, &value, &own)? {
+      if own.is_string() && is_regexp(&value) && fits(ctx, &value, &own)? {
         value = own;
       }
     }
@@ -434,7 +434,7 @@ impl<'js> Asked<'_, '_, 'js> {
       }
       return Err(made(message)?);
     }
-    if is_regexp(ctx, expected) {
+    if is_regexp(expected) {
       let text = text_of(actual)?.into_js(ctx)?;
       if fits(ctx, expected, &text)? {
         return Ok(());
@@ -496,7 +496,7 @@ impl<'js> Asked<'_, '_, 'js> {
     }
     for name in &names {
       let (own, wanted): (Value<'js>, Value<'js>) = (object.get(name.as_str())?, expected.get(name.as_str())?);
-      if own.is_string() && is_regexp(ctx, &wanted) && fits(ctx, &wanted, &own)? {
+      if own.is_string() && is_regexp(&wanted) && fits(ctx, &wanted, &own)? {
         continue;
       }
       if object.contains_key(name.as_str())? && deep_equal(&own, &wanted, Mode::Strict)? {
@@ -594,7 +594,7 @@ fn unwanted<'js>(call: &Call<'_, 'js>, name: &'static str, thrown: Option<&Value
   }
   let is_that = if !check::truthy(&error)? {
     true
-  } else if is_regexp(ctx, &error) {
+  } else if is_regexp(&error) {
     fits(ctx, &error, &text_of(thrown)?.into_js(ctx)?)?
   } else if !error.is_function() {
     let expected = "of type function or an instance of RegExp";
@@ -740,7 +740,7 @@ const IF_ERROR: Native = |call| {
   };
   if let Some(object) = error.as_object().filter(|_| own.is_string()) {
     let said = text_of(&own)?;
-    let class = crate::node::async_context::constructor_of(object)?;
+    let class = object.get::<_, Value<'_>>(rquickjs::atom::PredefinedAtom::Constructor)?;
     match class.as_object().filter(|_| said.is_empty()) {
       Some(class) => message.push_str(&text_of(&class.get("name")?)?),
       None => message.push_str(&said),
@@ -777,7 +777,7 @@ const IF_ERROR: Native = |call| {
 fn matches<'js>(call: &Call<'_, 'js>, name: &str, wanted: bool) -> Result<Value<'js>> {
   let ctx = call.ctx();
   let (text, regexp) = (call.arg(0), call.arg(1));
-  if !is_regexp(ctx, &regexp) {
+  if !is_regexp(&regexp) {
     return Err(check::invalid_type(ctx, "regexp", "an instance of RegExp", &regexp));
   }
   if text.is_string() && fits(ctx, &regexp, &text)? == wanted {

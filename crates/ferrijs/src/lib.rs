@@ -42,7 +42,6 @@
 pub mod __arguments;
 pub mod access;
 pub mod alloc;
-mod arena;
 mod cancel;
 pub mod cluster;
 pub mod console;

@@ -71,7 +71,7 @@ struct Room<'js> {
 }
 
 fn length_of(object: &Object<'_>) -> Result<(usize, usize)> {
-  let class = class_of(object.ctx(), object.as_raw());
+  let class = class_of(object.as_raw());
   let each: usize = match class {
     Class::ArrayBuffer | Class::SharedArrayBuffer | Class::DataView => 1,
     _ => object.get("BYTES_PER_ELEMENT")?,
@@ -243,7 +243,7 @@ pub(super) const UUID_7: Native = |call| {
 pub(crate) const VALUES: Native = |call| {
   let ctx = call.ctx();
   let array = call.arg(0);
-  let class = class_of(ctx, array.as_raw());
+  let class = class_of(array.as_raw());
   let Some(object) = array.as_object().filter(|_| class.view().is_some()) else {
     let message = "Failed to execute 'getRandomValues' on 'Crypto': 1st argument is not an ArrayBufferView.";
     return Err(coded(ctx, "TypeError", "ERR_INVALID_ARG_TYPE", message));

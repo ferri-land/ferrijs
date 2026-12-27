@@ -285,7 +285,7 @@ fn is_no_memory(thrown: &Value<'_>) -> bool {
 fn packed<'js>(ctx: &Ctx<'js>, thrown: &Value<'js>) -> Result<Message> {
   let pack = Object::new(ctx.clone())?;
   pack.set("thrown", thrown.clone())?;
-  if class_of(ctx, thrown.as_raw()) == Kind::Error {
+  if class_of(thrown.as_raw()) == Kind::Error {
     let (error, more) = (thrown.get::<Object<'js>>()?, Object::new(ctx.clone())?);
     let name: Value<'js> = error.get(PredefinedAtom::Name)?;
     if name.is_string() {

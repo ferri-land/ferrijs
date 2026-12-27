@@ -4,7 +4,6 @@
 //! script, the bytes of a buffer above all, is counted here, and the engine's limit is
 //! lowered by as much. So the limit of a realm is one for both.
 
-use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::Arc;
@@ -223,15 +222,13 @@ struct Owned<T> {
 }
 
 struct Head {
-  /// Whether [`part`] is taking the bytes, and the engine is to free nothing.
-  is_parting: Cell<bool>,
   /// Lets go of it all, with or without an answer.
   end: unsafe fn(*mut c_void, bool) -> Loose,
 }
 
 /// # Safety
 ///
-/// `owned` is a box made by [`owned`] of the same `T`, and goes with this.
+/// `owned` is a box made by [`buffer`] of the same `T`, and goes with this.
 #[allow(unsafe_code)]
 unsafe fn end<T: AsMut<[u8]> + Send + 'static>(owned: *mut c_void, keeps: bool) -> Loose {
   let owned = unsafe { Box::from_raw(owned.cast::<Owned<T>>()) };
@@ -242,6 +239,8 @@ unsafe fn end<T: AsMut<[u8]> + Send + 'static>(owned: *mut c_void, keeps: bool) 
   }
 }
 
+pub(super) type Free = unsafe extern "C" fn(*mut qjs::JSRuntime, *mut c_void, *mut c_void, qjs::size_t) -> *mut c_void;
+
 #[allow(unsafe_code)]
 pub(super) unsafe extern "C" fn free(
   _: *mut qjs::JSRuntime,
@@ -250,33 +249,25 @@ pub(super) unsafe extern "C" fn free(
   size: qjs::size_t,
 ) -> *mut c_void {
   if size == 0 && !owned.is_null() {
-    // SAFETY: the box made in `owned`, which the engine gives up once, and whose head is
+    // SAFETY: the box made in `buffer`, which the engine gives up once, and whose head is
     // where it starts.
     unsafe {
-      let head = &*owned.cast::<Head>();
-      if !head.is_parting.get() {
-        let end = head.end;
-        drop(end(owned, false));
-      }
+      let end = (*owned.cast::<Head>()).end;
+      drop(end(owned, false));
     }
   }
   ptr::null_mut()
 }
 
-/// The bytes of a buffer that [`free`] is to free, which `detach` has the engine do.
+/// The bytes of a buffer that [`free`] was to free.
 ///
 /// # Safety
 ///
-/// `owned` is what that buffer is freed with.
+/// `owned` is what that buffer was to be freed with, and now is not.
 #[allow(unsafe_code)]
-pub(super) unsafe fn part(owned: *mut c_void, detach: impl FnOnce()) -> Loose {
+pub(super) unsafe fn part(owned: *mut c_void) -> Loose {
   unsafe {
-    let end = {
-      let head = &*owned.cast::<Head>();
-      head.is_parting.set(true);
-      head.end
-    };
-    detach();
+    let end = (*owned.cast::<Head>()).end;
     end(owned, true)
   }
 }
@@ -286,26 +277,15 @@ pub(super) unsafe fn part(owned: *mut c_void, detach: impl FnOnce()) -> Loose {
 /// # Errors
 ///
 /// When there is no room for them.
+#[allow(unsafe_code)]
 pub fn buffer<'js, T: AsMut<[u8]> + Send + 'static>(ctx: &Ctx<'js>, mut bytes: T) -> Result<ArrayBuffer<'js>> {
   if bytes.as_mut().is_empty() {
     return ArrayBuffer::new_copy(ctx.clone(), [0u8; 0]);
   }
-  Ok(owned(ctx, bytes)?.0)
-}
-
-/// The same, with what it is freed with.
-#[allow(unsafe_code)]
-pub(super) fn owned<'js, T: AsMut<[u8]> + Send + 'static>(
-  ctx: &Ctx<'js>,
-  mut bytes: T,
-) -> Result<(ArrayBuffer<'js>, *mut c_void)> {
   let length = bytes.as_mut().len();
   let charge = Charge::of(ctx, length)?;
   let mut owned = Box::new(Owned {
-    head: Head {
-      is_parting: Cell::new(false),
-      end: end::<T>,
-    },
+    head: Head { end: end::<T> },
     bytes,
     _charge: charge,
   });
@@ -322,8 +302,7 @@ pub(super) fn owned<'js, T: AsMut<[u8]> + Send + 'static>(
     }
     Value::from_raw(ctx.clone(), made)
   };
-  let made = ArrayBuffer::from_value(made).ok_or(rquickjs::Error::Unknown)?;
-  Ok((made, owned.cast()))
+  ArrayBuffer::from_value(made).ok_or(rquickjs::Error::Unknown)
 }
 
 /// A `Uint8Array` of these bytes, likewise.

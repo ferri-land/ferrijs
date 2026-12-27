@@ -115,19 +115,6 @@ impl<'js> Name<'js> {
     Self::of(&rquickjs::String::from_str(ctx.clone(), text)?.into_value())
   }
 
-  /// The name that `id` is, whatever keeps that in use now.
-  pub(crate) fn from_id(ctx: &Ctx<'js>, id: Id) -> Result<Self> {
-    // SAFETY: a name in use. The value that is made of it is this one's.
-    let value = unsafe {
-      let value = qjs::JS_AtomToValue(ctx.as_raw().as_ptr(), id.0);
-      if qjs::JS_IsException(value) {
-        return Err(Error::Exception);
-      }
-      Value::from_raw(ctx.clone(), value)
-    };
-    Self::of(&value)
-  }
-
   pub fn of(value: &Value<'js>) -> Result<Self> {
     let ctx = value.ctx();
     let atom = Atom::from_value(ctx.clone(), value)?;
@@ -479,6 +466,24 @@ impl<'c> Pile<'c> {
 
   pub fn put(&mut self, value: Own<'c>) {
     self.values.push(value.into_raw());
+  }
+
+  /// An object with the values from the one at `start` on, which are gone from here.
+  pub fn object(&mut self, start: usize, layout: &super::layout::Layout) -> Result<Own<'c>> {
+    // SAFETY: a live context, and the layout is of it. The object takes each reference,
+    // also where it cannot be made, so they are not this one's any more.
+    let made = unsafe {
+      let made = layout.object(self.engine.ctx, &self.values[start..]);
+      self.values.set_len(start);
+      made
+    };
+    self.engine.own(made)
+  }
+
+  /// The values from the one at `start` on, which are gone from here.
+  pub fn take(&mut self, start: usize) -> Vec<Own<'c>> {
+    let engine = self.engine;
+    self.values.drain(start..).map(|value| engine.plain(value)).collect()
   }
 
   /// An array of all values from the one at `start` on, which are gone from here.

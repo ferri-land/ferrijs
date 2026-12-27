@@ -101,17 +101,9 @@ fn invalid(ctx: &Ctx<'_>, error: &urlpattern::Error) -> rquickjs::Error {
   Exception::throw_type(ctx, &format!("Invalid URLPattern: {error}"))
 }
 
-/// The specification compiles with `v`. quickjs-ng refuses a literal `-`
-/// outside a class under that flag, which hostnames are full of, and what it
-/// refuses for that reason means the same under `u`.
 fn compile<'js>(ctx: &Ctx<'js>, source: &str, ignore_case: bool) -> Result<Object<'js>> {
   let class: Constructor<'js> = ctx.globals().get("RegExp")?;
-  let case = if ignore_case { "i" } else { "" };
-  if let Ok(made) = class.construct((source, format!("{case}v"))) {
-    return Ok(made);
-  }
-  let _ = ctx.catch();
-  class.construct((source, format!("{case}u")))
+  class.construct((source, if ignore_case { "iv" } else { "v" }))
 }
 
 fn make<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {

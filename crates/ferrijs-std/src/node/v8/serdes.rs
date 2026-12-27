@@ -50,7 +50,7 @@ fn write_view<'js>(
   view: &Value<'js>,
   refuse: impl FnOnce(String) -> Error,
 ) -> Result<()> {
-  let is = kind(ctx, Ref::of(view));
+  let is = kind(Ref::of(view));
   let object: Object<'js> = view.get()?;
   let class: Value<'js> = ctx.globals().get("Buffer")?;
   let own = if is == Kind::Uint8Array && object.get::<_, Value<'js>>("constructor")? == class {
@@ -158,7 +158,7 @@ const IS_NO_VIEW: u64 = 1;
 
 impl<'js> WriteHost<'js> for Sent<'js> {
   fn write(&mut self, ctx: &Ctx<'js>, to: &mut Written, value: &Value<'js>) -> Result<()> {
-    if kind(ctx, Ref::of(value)).view().is_some() {
+    if kind(Ref::of(value)).view().is_some() {
       to.number(ctx, IS_VIEW)?;
       return Plain.write(ctx, to, value);
     }
@@ -222,7 +222,7 @@ pub(crate) fn from_message<'js>(ctx: &Ctx<'js>, bytes: &[u8]) -> Result<Value<'j
 
 /// A copy of what is to be read, which a script could change while it is.
 fn source(ctx: &Ctx<'_>, buffer: &Value<'_>) -> Result<Vec<u8>> {
-  if !buffer.is_object() || kind(ctx, Ref::of(buffer)).view().is_none() {
+  if !buffer.is_object() || kind(Ref::of(buffer)).view().is_none() {
     return Err(not_a_view(ctx, "buffer"));
   }
   let (start, length) = crate::buffer::any_bytes(buffer)?.unwrap_or((std::ptr::null_mut(), 0));
@@ -392,7 +392,7 @@ const WRITES: &[(&str, i32, Native)] = &[
   ("transferArrayBuffer", 0, |call| {
     let (own, number) = (this::<Serializer<'_>>(&call)?, unsigned(&call.arg(0))?);
     let buffer = call.arg(1);
-    if kind(call.ctx(), call.arg_ref(1)) != Kind::ArrayBuffer {
+    if kind(call.arg_ref(1)) != Kind::ArrayBuffer {
       let message = "arrayBuffer must be an ArrayBuffer";
       return Err(coded(call.ctx(), "TypeError", "ERR_INVALID_ARG_TYPE", message));
     }
@@ -424,7 +424,7 @@ const WRITES: &[(&str, i32, Native)] = &[
   ("writeRawBytes", 0, |call| {
     let own: Writes<'_> = this(&call)?;
     let (ctx, given) = (call.ctx(), call.arg(0));
-    if !given.is_object() || kind(ctx, call.arg_ref(0)).view().is_none() {
+    if !given.is_object() || kind(call.arg_ref(0)).view().is_none() {
       return Err(not_a_view(ctx, "source"));
     }
     let (start, length) = crate::buffer::any_bytes(&given)?.unwrap_or((std::ptr::null_mut(), 0));
@@ -516,10 +516,7 @@ const READS: &[(&str, i32, Native)] = &[
   }),
   ("transferArrayBuffer", 0, |call| {
     let (own, number) = (this::<Deserializer<'_>>(&call)?, unsigned(&call.arg(0))?);
-    if !matches!(
-      kind(call.ctx(), call.arg_ref(1)),
-      Kind::ArrayBuffer | Kind::SharedArrayBuffer
-    ) {
+    if !matches!(kind(call.arg_ref(1)), Kind::ArrayBuffer | Kind::SharedArrayBuffer) {
       let message = "arrayBuffer must be an ArrayBuffer or SharedArrayBuffer";
       return Err(coded(call.ctx(), "TypeError", "ERR_INVALID_ARG_TYPE", message));
     }

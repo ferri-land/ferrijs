@@ -235,7 +235,7 @@ struct Place {
 }
 
 fn named<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> String {
-  match class_of(ctx, value.as_raw()).view() {
+  match class_of(value.as_raw()).view() {
     Some(name) => format!("[object {name}]"),
     None => crate::web::wire::shown(ctx, value),
   }
@@ -245,7 +245,7 @@ fn named<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> String {
 /// nobody else's.
 fn place<'js>(call: &Call<'_, 'js>, waits: bool) -> Result<Option<Place>> {
   let (ctx, array) = (call.ctx(), call.arg(0));
-  let kind = class_of(ctx, array.as_raw());
+  let kind = class_of(array.as_raw());
   let is_wide = kind == Kind::BigInt64Array;
   if !is_wide && kind != Kind::Int32Array {
     let message = format!("{} is not an int32 or BigInt64 typed array.", named(ctx, &array));
@@ -253,7 +253,7 @@ fn place<'js>(call: &Call<'_, 'js>, waits: bool) -> Result<Option<Place>> {
   }
   let object: Object<'js> = array.get()?;
   let memory: Value<'js> = object.get("buffer")?;
-  let is_shared = class_of(ctx, memory.as_raw()) == Kind::SharedArrayBuffer;
+  let is_shared = class_of(memory.as_raw()) == Kind::SharedArrayBuffer;
   if waits && !is_shared {
     let message = format!("{} is not a shared typed array.", named(ctx, &array));
     return Err(rquickjs::Exception::throw_type(ctx, &message));

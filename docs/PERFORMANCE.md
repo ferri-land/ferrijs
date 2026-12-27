@@ -277,41 +277,44 @@ tests pin against the old code kept as a test-only reference. The VM
 loop no longer draws a random number or enters an empty tracing span
 per job.
 
-One engine behaviour shapes all of these numbers. quickjs-ng frees a
-4 KiB allocation arena the moment its last block is freed, so a run
-allocating in a size class nothing else in the realm uses builds and
-frees an arena every time. That added 1,700 to 6,000 instructions to a
-short script, depending on whether mimalloc also returned the page to
-the OS. Which class pays depends on everything in the heap, a host's
-own bindings included, so no fixed choice can cover it. The realm's
-allocator therefore watches for arenas that are freed soon after they
-were made, and the realm holds one open in any size class that keeps
-losing them (`crates/ferrijs/src/arena.rs`): at most 256 KiB, and
-nothing where it does not happen. `RealmOptions::pin_arenas` turns it
-off.
+The engine is a branch of quickjs-ng 0.19.0 with changes of ours, in the
+`rquickjs` checkout beside this one. What the runtime used to do about the
+engine from outside is done in it instead:
 
-With that in place `DOMException` and the fetch classes install on first
-read too. Deferring `DOMException` takes 4.2% off a realm's build and
-leaves the rest as it was; before, it made object-heavy scripts up to
-17% slower. `patches/rquickjs-sys-0.15.0-keep-empty-arenas.patch` is the
-change to the engine that would make the realm's own arenas unnecessary.
+- An arena that empties is kept for reuse, so the realm no longer watches
+  its allocator to hold some open.
+- A shape that an object leaves behind is kept for the next object like it,
+  and leads there without a lookup. Rows of a list, literals and closures
+  all go along shapes that are there already.
+- `JSON.parse`, `json_to_js` and messages between realms read a row's
+  values first and make the object at once, of a layout made for the list.
+- `await` and `then` settle the promise itself where no script can see its
+  resolving functions, and none are made.
+- An asynchronous context is part of a reaction and a job. There are no
+  hooks on `Promise.prototype` any more.
+- A `let` or `const` is checked for being initialized only where that is
+  not certain, which also lets the short forms of loops and sums be used.
 
-A second engine behaviour decides what a list of rows costs. The engine
-finds a layout again only while some object has exactly that one. A row
-built member by member goes through a layout for each member, and once
-the row before has moved on those are gone, so every row cloned and
-rebuilt its own. `JSON.parse` and `json_to_js` keep one small object at
-each step for as long as they run
-(`crates/ferrijs-std/src/utils/layout.rs`), where enough rows are to
-come to pay for it:
+Instructions an iteration, `examples/profile`, release build with LTO, one
+thread, the best of three:
 
-| Workload | Before | After |
-| --- | ---: | ---: |
-| `json_to_js`, 1,000 rows of 4 | 3,804,244 | 3,143,464 |
-| `json_to_js` then `value_to_json`, 1,000 rows of 4 | 9,018,721 | 8,260,696 |
-| `JSON.parse`, 1,000 rows of 8 | | -17.8% |
-| `JSON.parse`, 200 rows of 4 | | -11.8% |
-| `JSON.parse`, up to 32 rows | | within 1.5% |
+| Workload | 0.14.0 | Now | |
+| --- | ---: | ---: | ---: |
+| Realm start | 1,706,675 | 1,468,343 | -14.0% |
+| Minimal realm start | 1,635,553 | 1,386,793 | -15.2% |
+| `json_to_js`, 1,000 rows of 4 | 3,125,525 | 1,368,072 | -56.2% |
+| `json_to_js` then `value_to_json` | 8,086,251 | 6,393,974 | -20.9% |
+| `JSON.parse`, 1,000 rows of 8 | 7,248,151 | 3,132,658 | -56.8% |
+| 1,000 literals of 4, kept | 4,339,929 | 2,849,089 | -34.4% |
+| 1,000 literals of 4, dropped | 3,480,939 | 1,673,752 | -51.9% |
+| 1,000 `new` of 3 fields | 3,152,598 | 2,265,604 | -28.1% |
+| 1,000 `await` | 5,332,895 | 1,560,059 | -70.7% |
+| 1,000 `then` | 7,131,086 | 3,056,120 | -57.1% |
+| 1,000 `await` in an `AsyncLocalStorage` | 9,112,572 | 2,573,426 | -71.8% |
+| 2,000 closures made and called | 4,993,536 | 3,039,871 | -39.1% |
+| 20,000 calls | 9,752,674 | 8,272,039 | -15.2% |
+
+An empty run and an empty dispatch stay within the noise of 1%.
 
 For many scripts from the command line, `ferrijs batch` runs each file
 in a realm of its own inside one process. On 196 small files it took
