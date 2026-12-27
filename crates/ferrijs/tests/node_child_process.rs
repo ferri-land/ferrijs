@@ -225,8 +225,9 @@ async fn a_child_has_the_streams_files_and_sockets_it_is_given() {
       const [code] = await once(written, 'close'); fs.closeSync(log);
       const first = spawn('printf', ['a\nb\nab\n']); const second = spawn('grep', ['a'], {{ stdio: [first.stdout, 'pipe', 'pipe'] }});
       const more = spawn('sh', ['-c', 'cat <&3 >&4'], {{ stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] }});
-      more.stdio[3].end('through three');
-      return [code, fs.readFileSync({log:?}, 'utf8'), await text(second.stdout), await text(more.stdio[4]),
+      // What nobody reads by the time the child exits is thrown away.
+      const through = text(more.stdio[4]); more.stdio[3].end('through three');
+      return [code, fs.readFileSync({log:?}, 'utf8'), await text(second.stdout), await through,
         written.stdio, first.stdout instanceof require('net').Socket]"
   );
   let run = run_with(permissions, &source).await;
