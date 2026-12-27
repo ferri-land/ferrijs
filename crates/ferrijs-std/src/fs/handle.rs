@@ -211,7 +211,7 @@ fn define<'js>(ctx: &Ctx<'js>, prototype: &Object<'js>) -> Result<()> {
   getter(prototype, false, "fd", |call| {
     call.answer(fd_of(&call.this()).unwrap_or(CLOSED))
   })?;
-  let dispose: Value<'js> = ctx.globals().get::<_, Object<'js>>("Symbol")?.get("asyncDispose")?;
+  let dispose: Value<'js> = crate::utils::primordials::language::<Object<'js>>(ctx, "Symbol")?.get("asyncDispose")?;
   if dispose.is_symbol() {
     let method = native(ctx, "[Symbol.asyncDispose]", 0, &[], |call| {
       let this: Object<'_> = call.this().get()?;

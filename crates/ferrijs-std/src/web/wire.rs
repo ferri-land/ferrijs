@@ -510,25 +510,11 @@ impl<'c, 'js> Writer<'c, 'js, '_> {
 
   /// How long it is and its sign, then the digits, of 64 bits each.
   fn big_int(&mut self, value: Ref<'_, 'c>) -> Result<()> {
-    let text = value.invoke(Id::known(PredefinedAtom::ToString), &[self.engine.int(16).by_ref()])?;
-    let text = Text::of(text.by_ref())?;
-    let (is_negative, digits) = match text.bytes() {
-      [b'-', digits @ ..] => (true, digits),
-      digits => (false, digits),
-    };
-    let digits = if digits == b"0" { &[] } else { digits };
-    let length = digits.len().div_ceil(16) * 8;
+    let (is_negative, words) = value.big_int_words();
+    let length = words.len() * 8;
     self.count(length << 1 | usize::from(is_negative))?;
     self.to.room(self.ctx, length)?;
-    for part in digits.rchunks(16) {
-      let digit = std::str::from_utf8(part)
-        .ok()
-        .and_then(|part| u64::from_str_radix(part, 16).ok());
-      self
-        .to
-        .bytes
-        .extend_from_slice(&digit.ok_or(Error::Unknown)?.to_ne_bytes());
-    }
+    self.to.bytes.extend(words.iter().flat_map(|word| word.to_ne_bytes()));
     Ok(())
   }
 
@@ -586,7 +572,7 @@ impl<'c, 'js> Writer<'c, 'js, '_> {
         self.error(value)
       },
       Kind::Date => {
-        let time = value.invoke(Id::known(PredefinedAtom::ValueOf), &[])?;
+        let time = value.primitive();
         self.tag(tag::DATE)?;
         let time = time.by_ref().as_number().unwrap_or(f64::NAN);
         self.to.double(self.ctx, time)
@@ -856,9 +842,8 @@ impl<'c, 'js> Writer<'c, 'js, '_> {
 
   fn reg_exp(&mut self, value: Ref<'_, 'c>) -> Result<()> {
     self.tag(tag::REG_EXP)?;
-    let source = value.get(Id::known(PredefinedAtom::Source))?;
+    let (source, flags) = value.reg_exp_parts()?;
     self.to.text(self.ctx, Text::of(source.by_ref())?.bytes())?;
-    let flags = value.get(Id::known(PredefinedAtom::Flags))?;
     let flags = text_of(&flags.into_value(self.ctx))?;
     let known = |flag| FLAGS.iter().find(|(name, _)| *name == flag).map_or(0, |(_, bit)| *bit);
     let bits = flags.chars().fold(0, |bits, flag| bits | known(flag));
@@ -866,7 +851,7 @@ impl<'c, 'js> Writer<'c, 'js, '_> {
   }
 
   fn boxed(&mut self, value: Ref<'_, 'c>, kind: Kind) -> Result<()> {
-    let inside = value.invoke(Id::known(PredefinedAtom::ValueOf), &[])?;
+    let inside = value.primitive();
     let inside = inside.by_ref();
     match kind {
       Kind::Boolean => self.tag(if inside.is_true() {
@@ -965,7 +950,7 @@ impl<'c, 'js> Writer<'c, 'js, '_> {
 
 /// An `ArrayBuffer` of these bytes that may grow as far as `limit`.
 pub(crate) fn growing<'js>(ctx: &Ctx<'js>, bytes: &[u8], limit: usize) -> Result<Value<'js>> {
-  let class: Constructor<'js> = ctx.globals().get("ArrayBuffer")?;
+  let class: Constructor<'js> = crate::utils::primordials::language(ctx, "ArrayBuffer")?;
   let options = Object::new(ctx.clone())?;
   #[allow(clippy::cast_precision_loss)] // One past 2^53 is refused all the same.
   options.set("maxByteLength", limit as f64)?;
@@ -991,9 +976,7 @@ fn fill(buffer: &Object<'_>, bytes: &[u8]) {
 /// How V8 names a value that it cannot clone.
 pub(crate) fn shown<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> String {
   if value.is_symbol() || value.is_function() {
-    let shown = ctx
-      .globals()
-      .get::<_, Function<'js>>("String")
+    let shown = crate::utils::primordials::language::<Function<'js>>(ctx, "String")
       .and_then(|string| string.call::<_, Value<'js>>((value.clone(),)))
       .and_then(|shown| text_of(&shown));
     return shown.unwrap_or_else(|_| {
@@ -1253,7 +1236,7 @@ impl<'c, 'js> Reader<'c, 'js, '_> {
   }
 
   fn global(&self, name: &str) -> Result<Own<'c>> {
-    let class: Value<'js> = self.ctx.globals().get(name)?;
+    let class: Value<'js> = crate::utils::primordials::language(self.ctx, name)?;
     Ok(Own::from_value(class, self.engine))
   }
 
@@ -1373,9 +1356,7 @@ impl<'c, 'js> Reader<'c, 'js, '_> {
           tag::BIG_INT_OBJECT => self.big_int()?,
           _ => self.string()?,
         };
-        let class = self.global("Object")?;
-        let undefined = engine.undefined();
-        let boxed = class.by_ref().call(undefined.by_ref(), &[inside.by_ref()])?;
+        let boxed = engine.boxed(inside.by_ref())?;
         self.remember(number, boxed.by_ref())?;
         boxed
       },
@@ -1461,56 +1442,12 @@ impl<'c, 'js> Reader<'c, 'js, '_> {
     let shape = wrong(self.from.small())?;
     let length = (shape >> 1) as usize;
     let at = wrong(self.from.skip(length))?;
-    let is_negative = shape & 1 == 1;
-    if length <= 8 {
-      let mut digit = [0; 8];
-      digit[..length].copy_from_slice(&self.from.bytes[at..at + length]);
-      let digit = u64::from_ne_bytes(digit);
-      if !is_negative {
-        // SAFETY: a live context.
-        #[allow(unsafe_code)]
-        return Ok(
-          self
-            .engine
-            .plain(unsafe { qjs::JS_NewBigUint64(self.engine.raw(), digit) }),
-        );
-      }
-    }
-    // The digits as text, and what is below zero as what it is short of a power of two.
-    let mut digits: Vec<u64> = self.from.bytes[at..at + length]
-      .chunks(8)
-      .map(|part| {
-        let mut digit = [0; 8];
-        digit[..part.len()].copy_from_slice(part);
-        u64::from_ne_bytes(digit)
-      })
-      .collect();
-    if is_negative {
-      digits.push(0);
-      let mut carry = true;
-      for digit in &mut digits {
-        (*digit, carry) = (!*digit).overflowing_add(u64::from(carry));
-      }
-    }
-    let mut text = String::with_capacity(2 + digits.len() * 16);
-    text.push_str("0x");
-    if digits.is_empty() {
-      text.push('0');
-    }
-    for digit in digits.iter().rev() {
-      use std::fmt::Write as _;
-      let _ = write!(text, "{digit:016x}");
-    }
-    let class = self.global("BigInt")?;
-    let (undefined, text) = (self.engine.undefined(), self.engine.text(text.as_bytes())?);
-    let number = class.by_ref().call(undefined.by_ref(), &[text.by_ref()])?;
-    if !is_negative {
-      return Ok(number);
-    }
-    #[allow(clippy::cast_precision_loss)] // No number of bits is past 2^53.
-    let width = self.engine.number(digits.len() as f64 * 64.0);
-    let name = Name::new(self.ctx, "asIntN")?;
-    class.by_ref().invoke(name.id(), &[width.by_ref(), number.by_ref()])
+    let words = self.from.bytes[at..at + length].chunks(8).map(|part| {
+      let mut word = [0; 8];
+      word[..part.len()].copy_from_slice(part);
+      u64::from_ne_bytes(word)
+    });
+    self.engine.big_int(shape & 1 == 1, &words.collect::<Vec<u64>>())
   }
 
   /// Names and values up to `end`. The answer is how many.
@@ -1785,8 +1722,7 @@ impl<'c, 'js> Reader<'c, 'js, '_> {
     let flags = FLAGS.iter().filter(|(_, bit)| bits & bit != 0);
     let flags: String = flags.map(|(flag, _)| *flag).collect();
     let flags = self.engine.text(flags.as_bytes())?;
-    let class = self.global("RegExp")?;
-    let made = class.by_ref().construct(&[source.by_ref(), flags.by_ref()])?;
+    let made = self.engine.reg_exp(source.by_ref(), flags.by_ref())?;
     self.remember(number, made.by_ref())?;
     Ok(made)
   }

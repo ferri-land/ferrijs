@@ -50,7 +50,7 @@ pub fn container(ctx: &Ctx<'_>) -> Option<Arc<Container>> {
 #[must_use]
 pub fn throw_denied(ctx: &Ctx<'_>, denied: &Denied) -> rquickjs::Error {
   let built: rquickjs::Result<Value<'_>> = (|| {
-    let ctor: rquickjs::function::Constructor<'_> = ctx.globals().get("Error")?;
+    let ctor: rquickjs::function::Constructor<'_> = crate::utils::primordials::language(ctx, "Error")?;
     let err: Object<'_> = ctor.construct((denied.to_string(),))?;
     err.set("name", Denied::NAME)?;
     err.set("code", Denied::CODE)?;

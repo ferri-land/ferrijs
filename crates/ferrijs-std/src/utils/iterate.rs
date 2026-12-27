@@ -20,10 +20,9 @@ impl<'js> Iterated<'js> {
     let object = match value.as_object() {
       Some(object) => object.clone(),
       // A string is iterable, and nothing else that is no object.
-      None if value.is_string() => ctx
-        .globals()
-        .get::<_, Function<'js>>("Object")?
-        .call((value.clone(),))?,
+      None if value.is_string() => {
+        crate::utils::primordials::language::<Function<'js>>(ctx, "Object")?.call((value.clone(),))?
+      },
       None => return Err(not_iterable()),
     };
     let method = |atom: PredefinedAtom| -> Result<Option<Function<'js>>> {

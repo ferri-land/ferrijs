@@ -773,7 +773,7 @@ fn emit_warning<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
   is_text(&kind, "type")?;
   is_text(&code, "code")?;
   let warning = if given.is_string() {
-    let class: rquickjs::function::Constructor<'js> = ctx.globals().get("Error")?;
+    let class: rquickjs::function::Constructor<'js> = crate::utils::primordials::language(ctx, "Error")?;
     let warning: Object<'js> = class.construct((given,))?;
     let named = kind.is_string() && !text_of(&kind)?.is_empty();
     if named {
@@ -1022,7 +1022,7 @@ pub(crate) fn is_exiting(ctx: &Ctx<'_>) -> bool {
 /// that never resolves.
 fn uncatchable_exit(ctx: &Ctx<'_>, code: i32) -> rquickjs::Error {
   let built = (|| -> rquickjs::Result<Value<'_>> {
-    let ctor: rquickjs::function::Constructor<'_> = ctx.globals().get("Error")?;
+    let ctor: rquickjs::function::Constructor<'_> = crate::utils::primordials::language(ctx, "Error")?;
     let error: Object<'_> = ctor.construct((format!("process.exit({code})"),))?;
     error.set("code", code)?;
     Ok(error.into_value())

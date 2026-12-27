@@ -771,7 +771,7 @@ const METHODS: &[(&str, i32, Native)] = &[
 
 pub(super) fn define<'js>(ctx: &Ctx<'js>, loaded: &Loaded<'js>) -> Result<Function<'js>> {
   methods(&loaded.child, true, METHODS)?;
-  let symbols: Object<'js> = ctx.globals().get("Symbol")?;
+  let symbols: Object<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
   let dispose: Value<'js> = symbols.get("dispose")?;
   if dispose.is_symbol() {
     let body = native(ctx, "[Symbol.dispose]", 0, &[], DISPOSE)?;

@@ -296,7 +296,7 @@ fn build<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     }
     if value.is_object() {
       // `String(value)`, for which `toString` comes before `valueOf`.
-      let string: Function<'_> = call.ctx().globals().get("String")?;
+      let string: Function<'_> = crate::utils::primordials::language(call.ctx(), "String")?;
       value = string.call((value,))?;
     }
     let mut out = String::new();

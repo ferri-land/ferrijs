@@ -222,7 +222,7 @@ impl<'js> PerformanceObserver<'js> {
     for (index, kind) in TYPES.iter().enumerate() {
       list.set(index, *kind)?;
     }
-    let object: Object<'js> = ctx.globals().get("Object")?;
+    let object: Object<'js> = crate::utils::primordials::language(&ctx, "Object")?;
     object.get::<_, Function<'js>>("freeze")?.call((list,))
   }
 

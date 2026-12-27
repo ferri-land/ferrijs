@@ -568,7 +568,7 @@ pub(super) fn define<'js>(ctx: &Ctx<'js>, module: &Object<'js>, promises: &Objec
     };
     call.answer(columns.filter(|columns| *columns > 0.0).unwrap_or(f64::INFINITY))
   })?;
-  let symbols: Object<'js> = ctx.globals().get("Symbol")?;
+  let symbols: Object<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
   let iterate = native(ctx, "[Symbol.asyncIterator]", 0, &[], ITERATE)?;
   base.prop(
     symbols.get::<_, Value<'js>>("asyncIterator")?,

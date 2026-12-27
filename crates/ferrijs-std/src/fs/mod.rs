@@ -443,7 +443,7 @@ const EXISTS: Native = |call| {
 /// What `util.promisify` makes of those whose callbacks are told more than one
 /// thing, or not of an error.
 fn promisify<'js>(ctx: &Ctx<'js>, fs: &Object<'js>) -> Result<()> {
-  let symbol: Object<'js> = ctx.globals().get("Symbol")?;
+  let symbol: Object<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
   let shared: Function<'js> = symbol.get("for")?;
   let custom: Value<'js> = shared.call(("nodejs.util.promisify.custom",))?;
   let put = |name: &str, body: Native| -> Result<()> {
@@ -524,7 +524,7 @@ fn iterable(value: &Value<'_>) -> Result<bool> {
 fn constants<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
   let constants = Object::new_proto(ctx.clone(), None)?;
   let put = |name: &str, value: Value<'js>| constants.prop(name, Property::from(value).enumerable());
-  let symbol: Function<'js> = ctx.globals().get("Symbol")?;
+  let symbol: Function<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
   for (name, value) in CONSTANTS {
     put(name, (*value).into_js(ctx)?)?;
   }

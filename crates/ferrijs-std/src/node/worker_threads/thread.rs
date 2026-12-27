@@ -542,7 +542,7 @@ fn make<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
   given.set("transfer", options.get::<_, Value<'js>>("transferList")?)?;
   let given = messaging::given(ctx, given.as_value())?;
   let data = post::message(ctx, &options.get("workerData")?, &given)?;
-  let shared: Function<'js> = ctx.globals().get::<_, Object<'js>>("Array")?.get("from")?;
+  let shared: Function<'js> = crate::utils::primordials::language::<Object<'js>>(ctx, "Array")?.get("from")?;
   let shared: Value<'js> = shared.call((call.held(2),))?;
   let environment = post::message(ctx, &shared, &post::Given::default())?;
 
@@ -801,7 +801,7 @@ fn tell<'js>(ctx: &Ctx<'js>, worker: &Object<'js>, own: &Own<'js>, event: Happen
         .into_iter()
         .find(|known| *known == failure.name)
         .unwrap_or("Error");
-      let class: Constructor<'js> = ctx.globals().get(class)?;
+      let class: Constructor<'js> = crate::utils::primordials::language(ctx, class)?;
       let error: Object<'js> = class.construct((failure.message,))?;
       if let Some(code) = failure.code {
         error.set("code", code)?;
@@ -904,7 +904,7 @@ pub(super) fn define<'js>(ctx: &Ctx<'js>, environment: &Object<'js>) -> Result<F
   let base: Object<'js> = emitter.get(PredefinedAtom::Prototype)?;
   let prototype = Object::new_proto(ctx.clone(), Some(&base))?;
   methods(&prototype, false, METHODS)?;
-  let symbols: Object<'js> = ctx.globals().get("Symbol")?;
+  let symbols: Object<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
   let dispose: Value<'js> = symbols.get("asyncDispose")?;
   if dispose.is_symbol() {
     let terminate: Value<'js> = prototype.get("terminate")?;

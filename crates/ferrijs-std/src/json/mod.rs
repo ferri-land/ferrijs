@@ -71,7 +71,7 @@ fn parse_text<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
 ///
 /// When the engine is out of memory.
 pub fn init(ctx: &Ctx<'_>) -> Result<()> {
-  let json: Object<'_> = ctx.globals().get("JSON")?;
+  let json: Object<'_> = crate::utils::primordials::language(ctx, "JSON")?;
   let parse: Function<'_> = json.get("parse")?;
   let parse = native(ctx, "parse", 2, &[parse.into_value()], parse_text)?;
   json.prop("parse", Property::from(parse).writable().configurable())

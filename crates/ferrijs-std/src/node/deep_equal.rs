@@ -246,8 +246,7 @@ impl<'c> Comparison<'c, '_> {
         Ok(size == wanted || (self.is_partial() && size > wanted))
       },
       Kind::Date => {
-        let name = Id::known(PredefinedAtom::ValueOf);
-        let (a, b) = (a.invoke(name, &[])?, b.invoke(name, &[])?);
+        let (a, b) = (a.primitive(), b.primitive());
         Ok(a.by_ref().is_same_value(b.by_ref()))
       },
       Kind::RegExp => {
@@ -270,8 +269,7 @@ impl<'c> Comparison<'c, '_> {
         Ok(has == wanted || (self.is_partial() && !wanted))
       },
       kind if is_boxed(kind) => {
-        let name = Id::known(PredefinedAtom::ValueOf);
-        let (a, b) = (a.invoke(name, &[])?, b.invoke(name, &[])?);
+        let (a, b) = (a.primitive(), b.primitive());
         Ok(a.by_ref().is_same_value(b.by_ref()))
       },
       Kind::DataView => {

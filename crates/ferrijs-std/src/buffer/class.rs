@@ -110,7 +110,7 @@ fn is_array_buffer(value: Ref<'_, '_>) -> bool {
 
 /// Whether it is one that realms share, which the engine has another class for.
 fn is_shared(value: &Value<'_>) -> Result<bool> {
-  let class: Value<'_> = value.ctx().globals().get("SharedArrayBuffer")?;
+  let class: Value<'_> = crate::utils::primordials::language(value.ctx(), "SharedArrayBuffer")?;
   let one = value.as_object().zip(class.as_object());
   Ok(one.is_some_and(|(one, class)| one.is_instance_of(class)))
 }
@@ -807,7 +807,7 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, base: &Constructor<'js>) -> Result<()
   let species: Function<'js> = native(ctx, "get [Symbol.species]", 0, &[plain.into_value()], |call| {
     Ok(call.held(0))
   })?;
-  let symbols: Object<'js> = ctx.globals().get("Symbol")?;
+  let symbols: Object<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
   define_getter(&made, symbols.get("species")?, species)?;
   ctx.globals().set("Buffer", made)
 }
@@ -827,6 +827,7 @@ fn define_getter<'js>(object: &Object<'js>, name: Value<'js>, get: Function<'js>
   let described = Object::new(ctx.clone())?;
   described.set("get", get)?;
   described.set("configurable", true)?;
-  let define: Function<'js> = ctx.globals().get::<_, Object<'js>>("Object")?.get("defineProperty")?;
+  let define: Function<'js> =
+    crate::utils::primordials::language::<Object<'js>>(ctx, "Object")?.get("defineProperty")?;
   define.call((object.clone(), name, described))
 }

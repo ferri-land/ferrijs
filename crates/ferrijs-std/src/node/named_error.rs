@@ -50,9 +50,9 @@ pub fn error_class<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Constructor<'js>> 
     return Ok(known);
   }
   if BUILT_IN.contains(&name) {
-    return ctx.globals().get(name);
+    return crate::utils::primordials::language(ctx, name);
   }
-  let base: Object<'js> = ctx.globals().get("Error")?;
+  let base: Object<'js> = crate::utils::primordials::language(ctx, "Error")?;
   let prototype = Object::new(ctx.clone())?;
   let inherited: Object<'js> = base.get("prototype")?;
   prototype.set_prototype(Some(&inherited))?;

@@ -61,7 +61,7 @@ pub(super) fn errno_exception<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
 }
 
 fn made<'js>(ctx: &Ctx<'js>, message: &str) -> Result<Object<'js>> {
-  let class: Constructor<'js> = ctx.globals().get("Error")?;
+  let class: Constructor<'js> = crate::utils::primordials::language(ctx, "Error")?;
   class.construct((message,))
 }
 
@@ -153,7 +153,7 @@ pub(super) fn call_sites<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
   #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // At most 200, and whole.
   let count = count as usize;
 
-  let class: Object<'js> = ctx.globals().get("Error")?;
+  let class: Object<'js> = crate::utils::primordials::language(ctx, "Error")?;
   let limit: Value<'js> = class.get("stackTraceLimit")?;
   let prepare: Value<'js> = class.get("prepareStackTrace")?;
   let holder = Object::new(ctx.clone())?;

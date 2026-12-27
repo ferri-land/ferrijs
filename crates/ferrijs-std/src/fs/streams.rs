@@ -38,7 +38,7 @@ fn hidden<'js>(ctx: &Ctx<'js>) -> Result<std::rc::Rc<Hidden<'js>>> {
   if let Some(loaded) = ctx.userdata::<Loaded<'js>>() {
     return Ok(std::rc::Rc::clone(&loaded.0));
   }
-  let make: Function<'js> = ctx.globals().get("Symbol")?;
+  let make: Function<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
   let symbol = |name: &str| make.call::<_, Symbol<'js>>((name,));
   let made = std::rc::Rc::new(Hidden {
     fs: symbol("kFs")?,

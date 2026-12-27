@@ -312,6 +312,30 @@ impl<'c> Engine<'c> {
     self.plain(unsafe { qjs::JS_GetAsyncIteratorPrototype(self.ctx) })
   }
 
+  /// A `BigInt` by its sign and the words of its absolute value, the lowest first.
+  pub fn big_int(self, is_negative: bool, words: &[u64]) -> Result<Own<'c>> {
+    // SAFETY: a live context, and as many words as are said to be there.
+    self.own(unsafe { qjs::JS_NewBigIntWords(self.ctx, is_negative, words.len() as _, words.as_ptr()) })
+  }
+
+  /// `Object(value)`
+  pub fn boxed(self, value: Ref<'_, '_>) -> Result<Own<'c>> {
+    // SAFETY: a live context and a value of it.
+    self.own(unsafe { qjs::JS_ToObject(self.ctx, value.value) })
+  }
+
+  /// `new Date(time)`
+  pub fn date(self, time: f64) -> Result<Own<'c>> {
+    // SAFETY: a live context.
+    self.own(unsafe { qjs::JS_NewDate(self.ctx, time) })
+  }
+
+  /// `new RegExp(source, flags)`
+  pub fn reg_exp(self, source: Ref<'_, '_>, flags: Ref<'_, '_>) -> Result<Own<'c>> {
+    // SAFETY: a live context and values of it.
+    self.own(unsafe { qjs::JS_NewRegExp(self.ctx, source.value, flags.value) })
+  }
+
   /// An empty `Map`, or a `Set`, of the engine's own class.
   pub fn collection(self, is_map: bool) -> Result<Own<'c>> {
     // SAFETY: a live context.
@@ -787,6 +811,38 @@ impl<'a, 'c> Ref<'a, 'c> {
         None
       }
     }
+  }
+
+  /// What an object around a primitive holds, or the time of a `Date`, whatever a script made
+  /// of `valueOf`. `undefined` for any other value.
+  #[must_use]
+  pub fn primitive(self) -> Own<'c> {
+    // SAFETY: a live value, only looked at.
+    self
+      .engine
+      .plain(unsafe { qjs::JS_GetPrimitiveValue(self.engine.ctx, self.value) })
+  }
+
+  /// Whether a `BigInt` is negative, and the words of its absolute value, the lowest first.
+  #[must_use]
+  pub fn big_int_words(self) -> (bool, Vec<u64>) {
+    let mut is_negative = false;
+    // SAFETY: a live value, of which first the count is asked and then as many words as there
+    // is room for.
+    unsafe {
+      let count = qjs::JS_GetBigIntWords(self.value, &raw mut is_negative, 0, std::ptr::null_mut());
+      let mut words = vec![0; if self.is_big_int() { count as usize } else { 0 }];
+      qjs::JS_GetBigIntWords(self.value, std::ptr::null_mut(), words.len() as _, words.as_mut_ptr());
+      (is_negative, words)
+    }
+  }
+
+  /// The source and the flags of a `RegExp`, whatever a script made of its getters.
+  pub fn reg_exp_parts(self) -> Result<(Own<'c>, Own<'c>)> {
+    let (mut source, mut flags) = (qjs::JS_UNDEFINED, qjs::JS_UNDEFINED);
+    // SAFETY: a live value, and room for the two that are answered.
+    done(unsafe { qjs::JS_GetRegExp(self.engine.ctx, self.value, &raw mut source, &raw mut flags) })?;
+    Ok((self.engine.plain(source), self.engine.plain(flags)))
   }
 
   #[must_use]

@@ -292,7 +292,7 @@ fn error_of<'js>(ctx: &Ctx<'js>, result: &Object<'js>, command: &str) -> Result<
     } else if stderr.is_string() && !text_of(&stderr)?.is_empty() {
       message = format!("{message}\n{}", text_of(&stderr)?);
     }
-    let class: rquickjs::function::Constructor<'js> = ctx.globals().get("Error")?;
+    let class: rquickjs::function::Constructor<'js> = crate::utils::primordials::language(ctx, "Error")?;
     error = class.construct((message,))?;
   }
   if let Some(error) = error.as_object() {

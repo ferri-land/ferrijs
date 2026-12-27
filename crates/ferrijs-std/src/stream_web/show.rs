@@ -11,7 +11,7 @@ use crate::utils::raw::Ref;
 
 /// `Symbol.for('nodejs.util.inspect.custom')`
 fn custom<'js>(ctx: &Ctx<'js>) -> Result<Value<'js>> {
-  let symbol: Object<'js> = ctx.globals().get("Symbol")?;
+  let symbol: Object<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
   let shared: Function<'js> = symbol.get("for")?;
   shared.call(("nodejs.util.inspect.custom",))
 }

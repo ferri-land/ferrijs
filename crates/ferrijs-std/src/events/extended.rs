@@ -12,7 +12,7 @@ use crate::utils::native::{Call, Native, class, getter};
 const MEMBERS: &str = "ferrijs.eventMembers";
 
 pub(crate) fn hidden<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Value<'js>> {
-  let symbol: Function<'js> = ctx.globals().get::<_, Object<'js>>("Symbol")?.get("for")?;
+  let symbol: Function<'js> = crate::utils::primordials::language::<Object<'js>>(ctx, "Symbol")?.get("for")?;
   symbol.call((name,))
 }
 
@@ -76,11 +76,11 @@ fn read<'js>(ctx: &Ctx<'js>, init: Option<&Object<'js>>, name: &str, kind: Kind)
       Value::new_number(ctx.clone(), whole)
     },
     Kind::List => {
-      let object: Object<'js> = ctx.globals().get("Object")?;
+      let object: Object<'js> = crate::utils::primordials::language(ctx, "Object")?;
       let list = if missing {
         Array::new(ctx.clone())?
       } else {
-        let from: Function<'js> = ctx.globals().get::<_, Object<'js>>("Array")?.get("from")?;
+        let from: Function<'js> = crate::utils::primordials::language::<Object<'js>>(ctx, "Array")?.get("from")?;
         from.call((given,))?
       };
       object.get::<_, Function<'js>>("freeze")?.call((list,))?

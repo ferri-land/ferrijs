@@ -59,7 +59,7 @@ fn put<'js>(call: &Call<'_, 'js>, mark: Mark) -> Result<Value<'js>> {
     return call.undefined();
   }
   if ctx.userdata::<Marks<'js>>().is_none() {
-    let class: Constructor<'js> = ctx.globals().get("WeakSet")?;
+    let class: Constructor<'js> = crate::utils::primordials::language(ctx, "WeakSet")?;
     let prototype: Object<'js> = class.get(PredefinedAtom::Prototype)?;
     let made = Marks {
       uncloneable: class.construct(())?,

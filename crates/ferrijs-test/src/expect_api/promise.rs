@@ -77,7 +77,7 @@ fn matcher_names<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Arc<[String]>> {
   if let Some(Some(cached)) = with_expect_cache(ctx, |c| c.builtin_matcher_names.clone()) {
     return Ok(cached);
   }
-  let object_global: Object<'js> = ctx.globals().get("Object")?;
+  let object_global: Object<'js> = ferrijs::std::utils::primordials::language(ctx, "Object")?;
   let own_names: Function<'js> = object_global.get("getOwnPropertyNames")?;
   let proto = Class::<ExpectJs>::prototype(ctx)?.ok_or_else(|| {
     type_error(

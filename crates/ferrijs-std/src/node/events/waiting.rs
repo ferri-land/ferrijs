@@ -91,7 +91,7 @@ pub(super) fn add_abort_listener<'js>(call: Call<'_, 'js>) -> Result<Value<'js>>
       call.undefined()
     }
   };
-  let dispose: Value<'js> = ctx.globals().get::<_, Object<'js>>("Symbol")?.get("dispose")?;
+  let dispose: Value<'js> = crate::utils::primordials::language::<Object<'js>>(ctx, "Symbol")?.get("dispose")?;
   scope.prop(
     dispose,
     Property::from(native(ctx, "[Symbol.dispose]", 0, &held, body)?)
@@ -448,7 +448,7 @@ pub(crate) fn iterate<'js>(
   }
   let itself = native(ctx, "[Symbol.asyncIterator]", 0, &[], |call| Ok(call.this()))?;
   iterator.set(PredefinedAtom::SymbolAsyncIterator, itself)?;
-  let dispose: Value<'js> = ctx.globals().get::<_, Object<'js>>("Symbol")?.get("asyncDispose")?;
+  let dispose: Value<'js> = crate::utils::primordials::language::<Object<'js>>(ctx, "Symbol")?.get("asyncDispose")?;
   if dispose.is_symbol() {
     iterator.prop(dispose, Property::from(closed).configurable().writable())?;
   }

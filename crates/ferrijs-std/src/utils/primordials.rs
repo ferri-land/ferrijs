@@ -3,7 +3,7 @@ use std::cell::OnceCell;
 use std::ops::Deref;
 
 use rquickjs::{
-  Ctx, Exception, Function, JsLifetime, Object, Result, atom::PredefinedAtom, function::Constructor,
+  Ctx, Exception, FromJs, Function, JsLifetime, Object, Result, Value, atom::PredefinedAtom, function::Constructor,
   runtime::UserDataGuard,
 };
 
@@ -142,6 +142,80 @@ where
     Ok(())
   }
   fn new(ctx: &Ctx<'js>) -> Result<Self>;
+}
+
+/// The globals of the language as they were before any script ran.
+const LANGUAGE: &[&str] = &[
+  "AggregateError",
+  "Array",
+  "ArrayBuffer",
+  "BigInt",
+  "BigInt64Array",
+  "BigUint64Array",
+  "Boolean",
+  "DataView",
+  "Date",
+  "Error",
+  "EvalError",
+  "FinalizationRegistry",
+  "Float16Array",
+  "Float32Array",
+  "Float64Array",
+  "Int16Array",
+  "Int32Array",
+  "Int8Array",
+  "JSON",
+  "Map",
+  "Number",
+  "Object",
+  "Promise",
+  "Proxy",
+  "RangeError",
+  "ReferenceError",
+  "Reflect",
+  "RegExp",
+  "Set",
+  "SharedArrayBuffer",
+  "String",
+  "Symbol",
+  "SyntaxError",
+  "TypeError",
+  "URIError",
+  "Uint16Array",
+  "Uint32Array",
+  "Uint8Array",
+  "Uint8ClampedArray",
+  "WeakMap",
+  "WeakRef",
+  "WeakSet",
+];
+
+#[derive(JsLifetime)]
+struct Language<'js>(Vec<Value<'js>>);
+
+/// Keep the globals of the language for [`language`], before a script can replace them.
+pub(crate) fn keep_language(ctx: &Ctx<'_>) -> Result<()> {
+  let globals = ctx.globals();
+  let kept = LANGUAGE.iter().map(|name| globals.get(*name)).collect::<Result<_>>()?;
+  crate::utils::userdata::keep(ctx, Language(kept));
+  Ok(())
+}
+
+/// A global of the language, whatever a script has put in its place. One that is not of the
+/// language is read where it is.
+///
+/// # Errors
+///
+/// When it is not there, or no `T`.
+pub fn language<'js, T: FromJs<'js>>(ctx: &Ctx<'js>, name: &str) -> Result<T> {
+  let kept = LANGUAGE.binary_search(&name).ok().and_then(|at| {
+    let language = ctx.userdata::<Language<'_>>()?;
+    language.0.get(at).cloned()
+  });
+  match kept {
+    Some(value) if !value.is_undefined() => T::from_js(ctx, value),
+    _ => ctx.globals().get(name),
+  }
 }
 
 impl<'js> Primordial<'js> for BasePrimordials<'js> {

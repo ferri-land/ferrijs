@@ -514,7 +514,7 @@ fn generated<'js>(call: &Call<'_, 'js>, waits: bool) -> Result<Value<'js>> {
     if !bigint {
       return Ok(vec![ArrayBuffer::new(ctx.clone(), prime)?.into_value()]);
     }
-    let big: rquickjs::Function<'js> = ctx.globals().get("BigInt")?;
+    let big: rquickjs::Function<'js> = crate::utils::primordials::language(ctx, "BigInt")?;
     let digits = format!("0x{}", crate::encoding::bytes_to_hex_string(&prime));
     Ok(vec![big.call((digits,))?])
   };

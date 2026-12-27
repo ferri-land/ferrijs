@@ -1113,7 +1113,7 @@ pub(super) fn define<'js>(ctx: &Ctx<'js>, prototype: &Object<'js>, state: &Objec
   methods(prototype, true, METHODS)?;
   prototype.set("addListener", prototype.get::<_, Value<'js>>("on")?)?;
   prototype.set("off", prototype.get::<_, Value<'js>>("removeListener")?)?;
-  let symbol: Object<'js> = ctx.globals().get("Symbol")?;
+  let symbol: Object<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
   let shared: Function<'js> = symbol.get("for")?;
   let rejection: Value<'js> = shared.call(("nodejs.rejection",))?;
   prototype.set(

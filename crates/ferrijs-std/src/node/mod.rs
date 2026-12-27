@@ -73,7 +73,7 @@ pub(crate) fn make_error<'js>(
   code: Option<&str>,
   message: &str,
 ) -> rquickjs::Result<Value<'js>> {
-  let ctor: rquickjs::function::Constructor<'js> = ctx.globals().get(kind)?;
+  let ctor: rquickjs::function::Constructor<'js> = crate::utils::primordials::language(ctx, kind)?;
   let error: Object<'js> = ctor.construct((message,))?;
   if let Some(code) = code {
     error.set("code", code)?;

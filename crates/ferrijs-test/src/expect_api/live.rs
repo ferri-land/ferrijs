@@ -47,10 +47,6 @@ impl<'a, 'js> JsLive<'a, 'js> {
     self.get(literal(self.ctx, name)?)
   }
 
-  fn call(&self, name: &'static str) -> rquickjs::Result<Self> {
-    Ok(self.made(self.as_ref().invoke(literal(self.ctx, name)?, &[])?))
-  }
-
   fn is_object(&self) -> bool {
     self.as_ref().is_object()
   }
@@ -273,7 +269,7 @@ impl<'a> LiveValue for JsLive<'a, '_> {
     }
     let class = self.kind();
     Ok(match class {
-      Class::Date => Shape::Date(self.call("getTime")?.number().unwrap_or(f64::NAN)),
+      Class::Date => Shape::Date(value.primitive().by_ref().as_number().unwrap_or(f64::NAN)),
       Class::RegExp => Shape::RegExp {
         source: self.read("source")?.text().unwrap_or_default(),
         flags: self.read("flags")?.text().unwrap_or_default(),
@@ -290,7 +286,7 @@ impl<'a> LiveValue for JsLive<'a, '_> {
         Shape::Set(entries.iter().map(|(item, _)| self.made(item.to_own())).collect())
       },
       Class::Number | Class::String | Class::Boolean | Class::BigInt | Class::Symbol => {
-        Shape::Boxed(self.call("valueOf")?)
+        Shape::Boxed(self.made(value.primitive()))
       },
       Class::ArrayBuffer | Class::SharedArrayBuffer => self.bytes(class)?,
       class if class.view().is_some() => self.bytes(class)?,

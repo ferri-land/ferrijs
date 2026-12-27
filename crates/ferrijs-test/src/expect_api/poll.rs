@@ -224,7 +224,7 @@ fn with_generic_poll_matchers<'js>(ctx: &Ctx<'js>, instance: Value<'js>) -> rqui
   })?;
   let handler = Object::new(ctx.clone())?;
   handler.set("get", get)?;
-  let proxy: Constructor<'js> = ctx.globals().get("Proxy")?;
+  let proxy: Constructor<'js> = ferrijs::std::utils::primordials::language(ctx, "Proxy")?;
   proxy.construct((instance, handler))
 }
 
@@ -309,7 +309,7 @@ async fn poll_matcher<'js>(
 }
 
 fn install_poll_not_getter<'js>(ctx: &Ctx<'js>, instance: &Value<'js>) -> rquickjs::Result<()> {
-  let object_global: Object<'js> = ctx.globals().get("Object")?;
+  let object_global: Object<'js> = ferrijs::std::utils::primordials::language(ctx, "Object")?;
   let define_property: Function<'js> = object_global.get("defineProperty")?;
   let getter = Function::new(
     ctx.clone(),

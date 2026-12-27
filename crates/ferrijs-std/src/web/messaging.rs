@@ -211,7 +211,7 @@ pub(crate) fn given<'js>(ctx: &Ctx<'js>, options: &Value<'js>) -> Result<Given<'
   if options.is_undefined() || options.is_null() {
     return Ok(given);
   }
-  let symbols: Object<'js> = ctx.globals().get("Symbol")?;
+  let symbols: Object<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
   let iterator: Value<'js> = symbols.get("iterator")?;
   let iterator = rquickjs::Atom::from_value(ctx.clone(), &iterator)?;
   let refuse = |name: &str| {
@@ -235,7 +235,7 @@ pub(crate) fn given<'js>(ctx: &Ctx<'js>, options: &Value<'js>) -> Result<Given<'
       return Err(refuse("options.transfer"));
     }
   }
-  let from: Function<'js> = ctx.globals().get::<_, Object<'js>>("Array")?.get("from")?;
+  let from: Function<'js> = crate::utils::primordials::language::<Object<'js>>(ctx, "Array")?.get("from")?;
   let kept = Marked::of(ctx, Mark::Untransferable);
   for item in from.call::<_, Vec<Value<'js>>>((list,))? {
     let is_buffer = class_of(item.as_raw()) == Kind::ArrayBuffer;

@@ -1009,8 +1009,7 @@ impl<'js> Printer<'js> {
           whole = Some(parts.base.clone());
         },
         "Number" | "String" | "Boolean" | "Symbol" | "BigInt" => {
-          let value_of: Function<'js> = self.primordial(class, "valueOf")?;
-          let inner: Value<'js> = value_of.call((This(object.clone()),))?;
+          let inner = Ref::of(object.as_value()).primitive().into_value(&self.ctx);
           let mut plain = Self::new(
             &self.ctx,
             Options {
@@ -1140,7 +1139,7 @@ impl<'js> Printer<'js> {
 
   /// A method of a built-in, wherever the script has moved the object since.
   fn primordial(&self, class: &str, method: &str) -> Result<Function<'js>> {
-    let class: Object<'js> = self.ctx.globals().get(class)?;
+    let class: Object<'js> = crate::utils::primordials::language(&self.ctx, class)?;
     class.get::<_, Object<'js>>(PredefinedAtom::Prototype)?.get(method)
   }
 
@@ -1385,7 +1384,7 @@ impl<'js> Printer<'js> {
   }
 
   fn is_error(&self, object: &Object<'js>) -> Result<bool> {
-    let class: Object<'js> = self.ctx.globals().get("Error")?;
+    let class: Object<'js> = crate::utils::primordials::language(&self.ctx, "Error")?;
     let wanted: Value<'js> = class.get(PredefinedAtom::Prototype)?;
     let mut line = object.get_prototype();
     while let Some(one) = line {

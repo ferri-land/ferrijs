@@ -711,7 +711,7 @@ fn matcher_value<'js>(ctx: &Ctx<'js>, value: MatcherValue) -> rquickjs::Result<V
   match value {
     MatcherValue::Json(value) => json_to_js(ctx, &value),
     MatcherValue::RegExp { source, flags } => {
-      let class: rquickjs::function::Constructor<'js> = ctx.globals().get("RegExp")?;
+      let class: rquickjs::function::Constructor<'js> = ferrijs::std::utils::primordials::language(ctx, "RegExp")?;
       class.construct((source, flags))
     },
   }
@@ -765,7 +765,7 @@ fn assertion_error<'js>(
   // shows the full failure on one Error.
   let full = assertion_text(&err);
   let built: rquickjs::Result<Value<'js>> = (|| {
-    let ctor: rquickjs::function::Constructor<'js> = ctx.globals().get("Error")?;
+    let ctor: rquickjs::function::Constructor<'js> = ferrijs::std::utils::primordials::language(ctx, "Error")?;
     let error: Object<'js> = ctor.construct((full.as_str(),))?;
     let own_stack: Option<String> = error.get("stack")?;
     let own_stack = own_stack.unwrap_or_default();
@@ -894,7 +894,7 @@ fn build_expect<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> ExpectJs {
 pub fn capture_stack(ctx: &Ctx<'_>) -> Option<String> {
   let ctor: rquickjs::function::Constructor<'_> = match with_expect_cache(ctx, |c| c.error_ctor.clone()) {
     Some(saved) => saved.restore(ctx).ok()?,
-    None => ctx.globals().get("Error").ok()?,
+    None => ferrijs::std::utils::primordials::language(ctx, "Error").ok()?,
   };
   let error: Object<'_> = ctor.construct(("",)).ok()?;
   let stack = error.get::<_, Option<String>>("stack").ok().flatten()?;
@@ -1046,7 +1046,7 @@ fn install_expect_prototype_getters<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()>
 /// `Object.defineProperty(target, key, { value, configurable: true })` —
 /// an own property JS can read but not enumerate.
 fn define_hidden<'js>(ctx: &Ctx<'js>, target: &Object<'js>, key: &str, value: Value<'js>) -> rquickjs::Result<()> {
-  let object_global: Object<'js> = ctx.globals().get("Object")?;
+  let object_global: Object<'js> = ferrijs::std::utils::primordials::language(ctx, "Object")?;
   let define_property: Function<'js> = object_global.get("defineProperty")?;
   let descriptor = Object::new(ctx.clone())?;
   descriptor.set("value", value)?;
@@ -1057,7 +1057,7 @@ fn define_hidden<'js>(ctx: &Ctx<'js>, target: &Object<'js>, key: &str, value: Va
 
 /// `Object.defineProperty(target, key, { get, configurable: true })`.
 fn define_accessor<'js>(ctx: &Ctx<'js>, target: &Value<'js>, key: &str, getter: Function<'js>) -> rquickjs::Result<()> {
-  let object_global: Object<'js> = ctx.globals().get("Object")?;
+  let object_global: Object<'js> = ferrijs::std::utils::primordials::language(ctx, "Object")?;
   let define_property: Function<'js> = object_global.get("defineProperty")?;
   let descriptor = Object::new(ctx.clone())?;
   descriptor.set("get", getter)?;

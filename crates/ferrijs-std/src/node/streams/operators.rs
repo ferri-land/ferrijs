@@ -268,7 +268,7 @@ fn filter<'js>(ctx: &Ctx<'js>, stream: Value<'js>, function: Value<'js>, given: 
 
 /// A symbol of ours that stands for no value.
 fn nothing<'js>(ctx: &Ctx<'js>) -> Result<Value<'js>> {
-  let symbol: Function<'js> = ctx.globals().get::<_, Object<'js>>("Symbol")?.get("for")?;
+  let symbol: Function<'js> = crate::utils::primordials::language::<Object<'js>>(ctx, "Symbol")?.get("for")?;
   symbol.call(("ferrijs.stream.nothing",))
 }
 

@@ -158,7 +158,7 @@ fn refuse_eval(ctx: &Ctx<'_>) {
         "eval"
       };
       let message = format!("{what} is not available: this realm was created without eval");
-      let made = ctx.globals().get::<_, Constructor<'_>>("EvalError");
+      let made = ferrijs_std::utils::primordials::language::<Constructor<'_>>(&ctx, "EvalError");
       if let Ok(error) = made.and_then(|class| class.construct::<_, Value<'_>>((message,))) {
         ctx.throw(error);
       }

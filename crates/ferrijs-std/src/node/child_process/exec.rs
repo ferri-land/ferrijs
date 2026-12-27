@@ -157,7 +157,12 @@ fn gather<'js>(call: &Call<'_, 'js>, at: usize) -> Result<Value<'js>> {
   }
   let room = most.saturating_sub(before);
   let whole: Object<'js> = if chunk.is_string() {
-    apply(&ctx.globals().get("Object")?, &call.undefined()?, &[chunk])?.get()?
+    apply(
+      &crate::utils::primordials::language(ctx, "Object")?,
+      &call.undefined()?,
+      &[chunk],
+    )?
+    .get()?
   } else {
     chunk.get()?
   };
@@ -230,7 +235,7 @@ fn finish<'js>(ctx: &Ctx<'js>, own: &Own<'js>, ended: Option<[Value<'js>; 2]>) -
       Some(stderr) => text_of(&invoke(stderr, "toString", &[])?)?,
       None => text_of(&stderr)?,
     };
-    let class: rquickjs::function::Constructor<'js> = ctx.globals().get("Error")?;
+    let class: rquickjs::function::Constructor<'js> = crate::utils::primordials::language(ctx, "Error")?;
     let error: Object<'js> = class.construct((format!("Command failed: {command}\n{shown}"),))?;
     let [code, signal] = ended.unwrap_or([undefined.clone(), undefined.clone()]);
     match crate::node::check::int(&code).filter(|code| *code < 0) {

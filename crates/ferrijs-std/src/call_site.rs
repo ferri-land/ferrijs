@@ -23,7 +23,7 @@ struct Extended;
 /// Propagates the property definition.
 #[allow(unsafe_code)]
 pub fn install(ctx: &Ctx<'_>) -> Result<()> {
-  let error: Object<'_> = ctx.globals().get("Error")?;
+  let error: Object<'_> = crate::utils::primordials::language(ctx, "Error")?;
   let raw = ctx.as_raw().as_ptr();
   // SAFETY: the context is live and `error` is held throughout. The
   // descriptor's values are owned once `JS_GetOwnProperty` answers 1: the

@@ -417,7 +417,7 @@ fn both<'a>(w: W<'a, '_>, pipe: &Pipes<'_>, ends: &Ends<'_>) -> Result<Own<'a>> 
     1 => Ok(asked.remove(0)),
     _ => {
       let list = w.engine().list(&asked.iter().map(Own::by_ref).collect::<Vec<_>>())?;
-      let promise: Object<'_> = w.ctx.globals().get("Promise")?;
+      let promise: Object<'_> = crate::utils::primordials::language(w.ctx, "Promise")?;
       let all: rquickjs::Function<'_> = promise.get("all")?;
       let all = Ref::of(all.as_value()).call(Ref::of(promise.as_value()), &[list.by_ref()])?;
       Ok(w.own(all.by_ref()))

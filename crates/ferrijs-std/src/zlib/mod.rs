@@ -224,7 +224,7 @@ fn fault<'js>(ctx: &Ctx<'js>, fault: &Fault) -> Result<Value<'js>> {
   if fault.code == "ERR_ZLIB_INITIALIZATION_FAILED" {
     return crate::node::make_error(ctx, "Error", Some(&fault.code), &fault.message);
   }
-  let class: Constructor<'js> = ctx.globals().get("Error")?;
+  let class: Constructor<'js> = crate::utils::primordials::language(ctx, "Error")?;
   let error: Object<'js> = class.construct((fault.message.as_str(),))?;
   error.set("errno", fault.number)?;
   error.set("code", fault.code.as_str())?;
@@ -550,7 +550,8 @@ pub(crate) fn namespace<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     codes.prop(value.to_string(), Property::from(*name).enumerable())?;
   }
   module.prop("constants", Property::from(all).enumerable())?;
-  let freeze: rquickjs::Function<'js> = ctx.globals().get::<_, Object<'js>>("Object")?.get("freeze")?;
+  let freeze: rquickjs::Function<'js> =
+    crate::utils::primordials::language::<Object<'js>>(ctx, "Object")?.get("freeze")?;
   freeze.call::<_, Value<'js>>((codes.clone(),))?;
   module.prop("codes", Property::from(codes).enumerable())?;
   crate::utils::userdata::keep(

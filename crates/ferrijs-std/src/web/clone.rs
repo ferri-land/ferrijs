@@ -117,7 +117,7 @@ impl<'c, 'js> Cloning<'c, 'js> {
   }
 
   fn global(&self, name: &str) -> Result<Function<'js>> {
-    self.ctx.globals().get(name)
+    crate::utils::primordials::language(self.ctx, name)
   }
 
   fn construct(&self, name: &str, args: &[Ref<'_, 'c>]) -> Result<Own<'c>> {
@@ -161,21 +161,14 @@ impl<'c, 'js> Cloning<'c, 'js> {
       Kind::Map | Kind::Set => return self.collection(value, kind == Kind::Map),
       Kind::Error => return self.error(value),
       Kind::Date => {
-        let time = value.invoke(Id::known(PredefinedAtom::ValueOf), &[])?;
-        self.construct("Date", &[time.by_ref()])?
+        let time = value.primitive().by_ref().as_number().unwrap_or(f64::NAN);
+        self.engine.date(time)?
       },
       Kind::RegExp => {
-        let source = value.get(Id::known(PredefinedAtom::Source))?;
-        let flags = value.get(Id::known(PredefinedAtom::Flags))?;
-        self.construct("RegExp", &[source.by_ref(), flags.by_ref()])?
+        let (source, flags) = value.reg_exp_parts()?;
+        self.engine.reg_exp(source.by_ref(), flags.by_ref())?
       },
-      Kind::Boolean | Kind::Number | Kind::String | Kind::BigInt => {
-        let inside = value.invoke(Id::known(PredefinedAtom::ValueOf), &[])?;
-        let boxed = self.global("Object")?.into_value();
-        let undefined = self.engine.undefined();
-        let boxed = Ref::of(&boxed).call(undefined.by_ref(), &[inside.by_ref()])?;
-        self.own(boxed.into_value(self.ctx))
-      },
+      Kind::Boolean | Kind::Number | Kind::String | Kind::BigInt => self.engine.boxed(value.primitive().by_ref())?,
       Kind::ArrayBuffer => self.buffer(value)?,
       // The same memory, as sharing it is what it is for.
       Kind::SharedArrayBuffer => value.to_own(),

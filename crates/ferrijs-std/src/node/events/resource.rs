@@ -32,7 +32,8 @@ fn resource<'js>(call: &Call<'_, 'js>) -> Result<Value<'js>> {
 }
 
 fn key<'js>(ctx: &Ctx<'js>) -> Result<Value<'js>> {
-  let symbol: rquickjs::Function<'js> = ctx.globals().get::<_, Object<'js>>("Symbol")?.get("for")?;
+  let symbol: rquickjs::Function<'js> =
+    crate::utils::primordials::language::<Object<'js>>(ctx, "Symbol")?.get("for")?;
   symbol.call(("ferrijs.emitterResource",))
 }
 

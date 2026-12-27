@@ -92,7 +92,7 @@ fn known<'a>(k: K<'a, '_>, error: Ref<'_, '_>) -> Result<Own<'a>> {
 }
 
 fn construct<'js>(k: K<'_, 'js>, class: &str, args: &[Value<'js>]) -> Result<Object<'js>> {
-  let class: Constructor<'js> = k.ctx.globals().get(class)?;
+  let class: Constructor<'js> = crate::utils::primordials::language(k.ctx, class)?;
   let mut all = rquickjs::function::Args::new(k.ctx.clone(), args.len());
   all.push_args(args.iter().cloned())?;
   class.construct_args(all)
@@ -338,7 +338,7 @@ fn write_methods<'js>(k: K<'_, 'js>, options: &Object<'js>, writer: &Object<'js>
     for write in call.arg(0).get::<rquickjs::Array<'_>>()?.iter::<Object<'_>>() {
       promises.push(call_on(&writer, "write", &[write?.get("chunk")?])?);
     }
-    let all: Object<'_> = call.ctx().globals().get("Promise")?;
+    let all: Object<'_> = crate::utils::primordials::language(call.ctx(), "Promise")?;
     let promise: Value<'_> = all
       .read::<Function<'_>>("all")?
       .call((rquickjs::function::This(all.clone()), promises))?;
@@ -428,7 +428,7 @@ const DESTROY: Native = |call| {
     if waits.is_empty() {
       k.call(Ref::of(&done), &[Ref::of(&error)])?;
     } else {
-      let all: Object<'_> = k.ctx.globals().get("Promise")?;
+      let all: Object<'_> = crate::utils::primordials::language(k.ctx, "Promise")?;
       let settled: Function<'_> = all.read("allSettled")?;
       let promise: Value<'_> = settled.call((rquickjs::function::This(all), waits))?;
       then_done(k.ctx, promise, done, Some(error), false);

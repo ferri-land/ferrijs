@@ -395,7 +395,7 @@ fn define<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>> {
     };
     call.answer(is_one)
   })?;
-  let symbols: Object<'js> = ctx.globals().get("Symbol")?;
+  let symbols: Object<'js> = ferrijs_std::utils::primordials::language(ctx, "Symbol")?;
   made.prop(symbols.get::<_, Value<'js>>("hasInstance")?, Property::from(is_one))?;
   Ok(made)
 }

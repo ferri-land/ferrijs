@@ -436,7 +436,7 @@ pub(super) fn warn<'js>(target: &Object<'js>, kind: &Value<'js>, count: usize, m
   let message = format!(
     "Possible {class} memory leak detected. {count} {name} listeners added to {shown}. MaxListeners is {most}. Use {remedy} to increase limit"
   );
-  let error: rquickjs::function::Constructor<'js> = ctx.globals().get("Error")?;
+  let error: rquickjs::function::Constructor<'js> = crate::utils::primordials::language(ctx, "Error")?;
   let warning: Object<'js> = error.construct((message,))?;
   warning.write("name", "MaxListenersExceededWarning")?;
   warning.set(*property, target.clone())?;
@@ -737,7 +737,7 @@ const PROTOTYPE: &[(&str, i32, Native)] = &[
 ];
 
 pub(super) fn build<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>> {
-  let symbol: Function<'js> = ctx.globals().get("Symbol")?;
+  let symbol: Function<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
   let key = |name: &str| Name::of(&symbol.call::<_, Value<'js>>((name,))?);
   let atom = |name: &str| Name::new(ctx, name);
   let global: Function<'js> = symbol.get("for")?;

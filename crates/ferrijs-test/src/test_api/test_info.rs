@@ -196,7 +196,7 @@ impl Documents {
       project.set("name", info.project_name.as_deref().unwrap_or_default())?;
       Ok(project.into_value())
     })?;
-    let object: Object<'_> = ctx.globals().get("Object")?;
+    let object: Object<'_> = ferrijs::std::utils::primordials::language(ctx, "Object")?;
     let define: Function<'_> = object.get("defineProperties")?;
     Ok(Self {
       define: Persistent::save(ctx, define),

@@ -74,7 +74,7 @@ fn is(call: &Call<'_, '_>, kind: u32) -> Result<bool> {
     None => return Ok(false),
   };
   let mode: rquickjs::Coerced<f64> = if mode.type_of() == rquickjs::Type::BigInt {
-    let number: rquickjs::Function<'_> = call.ctx().globals().get("Number")?;
+    let number: rquickjs::Function<'_> = crate::utils::primordials::language(call.ctx(), "Number")?;
     rquickjs::Coerced(number.call((mode,))?)
   } else {
     mode.get()?
@@ -112,9 +112,9 @@ fn dates(prototype: &Object<'_>) -> Result<()> {
       |call| {
         let this: Object<'_> = call.this().get()?;
         let ctx = call.ctx();
-        let number: rquickjs::Function<'_> = ctx.globals().get("Number")?;
+        let number: rquickjs::Function<'_> = crate::utils::primordials::language(ctx, "Number")?;
         let ms: f64 = number.call((this.get::<_, Value<'_>>(call.held(1))?,))?;
-        let class: Constructor<'_> = ctx.globals().get("Date")?;
+        let class: Constructor<'_> = crate::utils::primordials::language(ctx, "Date")?;
         let date: Value<'_> = class.construct(((ms + 0.5).floor(),))?;
         own(&this, call.held(0), date.clone())?;
         Ok(date)

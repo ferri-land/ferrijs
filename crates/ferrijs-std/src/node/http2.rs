@@ -314,7 +314,7 @@ fn build<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
   let exports = Object::new(ctx.clone())?;
   methods(&exports, true, MEMBERS)?;
   exports.set("constants", constants(ctx)?)?;
-  let symbol: Constructor<'js> = ctx.globals().get("Symbol")?;
+  let symbol: Constructor<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
   let sensitive: rquickjs::Value<'js> = symbol.call(("sensitiveHeaders",))?;
   exports.set("sensitiveHeaders", sensitive)?;
   // Servers ask whether a request is one of these before they read it.

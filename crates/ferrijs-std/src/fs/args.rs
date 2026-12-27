@@ -331,7 +331,7 @@ pub(super) fn view_memory(value: &Value<'_>) -> Option<(*mut u8, usize)> {
       }
       (Value::from_raw(value.ctx().clone(), buffer), offset, length)
     } else {
-      let class: Object<'_> = value.ctx().globals().get("DataView").ok()?;
+      let class: Object<'_> = crate::utils::primordials::language(value.ctx(), "DataView").ok()?;
       if !object.is_instance_of(&class) {
         return None;
       }

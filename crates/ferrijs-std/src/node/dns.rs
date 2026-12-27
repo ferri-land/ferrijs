@@ -419,7 +419,7 @@ fn promised<'js>(ctx: &Ctx<'js>, body: impl FnOnce(Reply<'js>) -> Result<()>) ->
 }
 
 fn failure<'js>(ctx: &Ctx<'js>, syscall: &str, code: &str, subject: &str) -> Result<Value<'js>> {
-  let class: Constructor<'js> = ctx.globals().get("Error")?;
+  let class: Constructor<'js> = crate::utils::primordials::language(ctx, "Error")?;
   let error: Object<'js> = class.construct((format!("{syscall} {code} {subject}"),))?;
   error.set("errno", rquickjs::Undefined)?;
   error.set("code", code)?;
@@ -1247,7 +1247,7 @@ fn build<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     call.answer(Object::new(call.ctx().clone())?)
   })?;
   // `util.promisify(dns.lookup)` answers with both the address and its family.
-  let symbol: Function<'js> = ctx.globals().get::<_, Object<'js>>("Symbol")?.get("for")?;
+  let symbol: Function<'js> = crate::utils::primordials::language::<Object<'js>>(ctx, "Symbol")?.get("for")?;
   lookup.prop(
     symbol.call::<_, Value<'js>>(("nodejs.util.promisify.custom",))?,
     Property::from(native(ctx, "lookup", 2, &[], LOOK_UP_LATER)?),

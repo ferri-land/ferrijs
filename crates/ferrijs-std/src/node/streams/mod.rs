@@ -326,7 +326,7 @@ impl<'a, 'js> K<'a, 'js> {
       errors.by_ref().put(end, inner.to_own())?;
       return Ok(outer.to_own());
     }
-    let class: rquickjs::function::Constructor<'js> = self.ctx.globals().get("AggregateError")?;
+    let class: rquickjs::function::Constructor<'js> = crate::utils::primordials::language(self.ctx, "AggregateError")?;
     let message = outer.get(self.s.n.message.id())?.into_value(self.ctx);
     let list = vec![outer.to_value(self.ctx), inner.to_value(self.ctx)];
     let made: Value<'js> = class.construct((list, message))?;
@@ -518,7 +518,7 @@ pub(super) fn build<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
   }
   operators::define(&readable)?;
 
-  let symbol: Object<'js> = ctx.globals().get("Symbol")?;
+  let symbol: Object<'js> = crate::utils::primordials::language(ctx, "Symbol")?;
   let known = |name: &str| Name::of(&symbol.get::<_, Value<'js>>(name)?);
   let shared = |name: &str| {
     let shared: Function<'js> = symbol.get("for")?;
@@ -530,7 +530,7 @@ pub(super) fn build<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     states: Kind::define(ctx)?,
     records: Kind::define(ctx)?,
     null: Value::new_null(ctx.clone()),
-    plain: ctx.globals().get::<_, Object<'js>>("Object")?.get("prototype")?,
+    plain: crate::utils::primordials::language::<Object<'js>>(ctx, "Object")?.get("prototype")?,
     iterator: iterate::prototype(ctx)?,
     ours: Ours {
       emit: emitters.prototype.get("emit")?,

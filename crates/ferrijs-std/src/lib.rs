@@ -92,6 +92,7 @@ use rquickjs::{Ctx, Result};
 /// has none; [`fs::init`] is the opt-in).
 pub fn init(ctx: &Ctx<'_>) -> Result<()> {
   stacks_as_in_v8(ctx);
+  utils::primordials::keep_language(ctx)?;
   exceptions::init(ctx)?;
   call_site::install(ctx)?;
   json::init(ctx)?;
@@ -222,6 +223,7 @@ pub const LAZY_GROUPS: &[LazyGroup] = &[
 /// Propagates the installs and the property definitions.
 pub fn init_lazy(ctx: &Ctx<'_>) -> Result<()> {
   stacks_as_in_v8(ctx);
+  utils::primordials::keep_language(ctx)?;
   exceptions::init_base(ctx)?;
   call_site::install(ctx)?;
   json::init(ctx)?;
