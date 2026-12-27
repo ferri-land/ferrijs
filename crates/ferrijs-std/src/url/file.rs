@@ -193,8 +193,12 @@ pub(super) fn of_path<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
       format!("file:///{}", encoded(&path, true))
     }
   } else {
-    // From where the process is, as `fs` has it.
-    let base = std::env::current_dir().map_or_else(|_| "/".into(), |base| base.to_string_lossy().into_owned());
+    // From where the process is, as `fs` has it. The system is asked only when it matters.
+    let base = if given.starts_with('/') {
+      "/".to_owned()
+    } else {
+      std::env::current_dir().map_or_else(|_| "/".into(), |base| base.to_string_lossy().into_owned())
+    };
     let mut path = node_path::resolved_as(false, &base, &given);
     if given.ends_with('/') && !path.ends_with('/') {
       path.push('/');
