@@ -1,5 +1,36 @@
 # Upgrading
 
+## 0.14 to 0.15
+
+ferrijs brings an engine of its own, `ferrijs-engine`, in place of `rquickjs`. A host that
+goes by `ferrijs::js` sees nothing of that. One that still depends on `rquickjs` itself has
+two engines in its binary, whose C symbols clash: drop that dependency.
+
+### Hosts
+
+- **`error.stack` begins with the name and the message**, as in Node. Code that took the
+  first line for the first frame has to skip one. `Called`, as a parameter, is the name of
+  the method and the stack that led to it without an `Error` being made.
+- **`Runtime::run_to_end`** runs a body to its end even when the caller drops the future,
+  which took a task of the host's. It needs the `Runtime` in an `Arc`.
+- **A received request may have no body**: `web::Request::body` is an `Option`.
+- **The timers have no callback policy.** `CallbackPolicy` and `NoPolicy` are gone.
+- **Cached bytecode of 0.14 is not read.** The cache tells by its tag and compiles again.
+
+### Classes of a host
+
+- **A class throws when a script calls it without `new`**, as one of its own does.
+- **A `String` parameter has U+FFFD for each half of a character** that stands alone. Such
+  a call threw. `ferrijs::js::String` keeps the text as it is.
+- **Accessors are configurable**, so that a script can replace one, as in a class of its own.
+
+### Scripts
+
+- **Process ticks run before promises**, as in Node.
+- **`new AbortSignal()` throws** and `signal.reason` cannot be assigned.
+- **A module goes by what the runtime made.** A test that puts its own `setTimeout` or
+  `Buffer` on `globalThis` no longer changes what `node:stream` or `timers/promises` do.
+
 ## 0.13 to 0.14
 
 ### Hosts

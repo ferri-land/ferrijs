@@ -842,11 +842,12 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "ferrijs"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "bytes",
  "criterion",
  "dunce",
+ "ferrijs-engine",
  "ferrijs-fetch",
  "ferrijs-intl",
  "ferrijs-macros",
@@ -859,7 +860,6 @@ dependencies = [
  "libmimalloc-sys",
  "rand",
  "rcgen",
- "rquickjs",
  "rustc-hash",
  "schemars",
  "serde",
@@ -873,14 +873,14 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-bundle"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "dunce",
  "ferrijs",
+ "ferrijs-engine",
  "memchr",
  "oxc",
  "oxc_resolver",
- "rquickjs",
  "rustc-hash",
  "serde",
  "serde_json",
@@ -892,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-cli"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "clap",
  "dunce",
@@ -907,8 +907,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrijs-engine"
+version = "0.15.0"
+dependencies = [
+ "either",
+ "ferrijs-engine-core",
+ "ferrijs-engine-macro",
+]
+
+[[package]]
+name = "ferrijs-engine-core"
+version = "0.15.0"
+dependencies = [
+ "async-lock",
+ "bytes",
+ "either",
+ "ferrijs-engine-sys",
+ "half",
+ "hashbrown 0.17.2",
+ "relative-path",
+]
+
+[[package]]
+name = "ferrijs-engine-macro"
+version = "0.15.0"
+dependencies = [
+ "convert_case",
+ "ferrijs-engine-core",
+ "indexmap",
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "ferrijs-engine-sys"
+version = "0.15.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "ferrijs-expect"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "pretty_assertions",
  "regex",
@@ -920,7 +962,7 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-fetch"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "bytes",
  "ferrijs-permissions",
@@ -939,21 +981,21 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-intl"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
+ "ferrijs-engine",
  "ferrijs-std",
  "fixed_decimal",
  "icu",
  "icu_provider",
  "jiff",
- "rquickjs",
  "rustc-hash",
  "writeable",
 ]
 
 [[package]]
 name = "ferrijs-macros"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "convert_case",
  "proc-macro2",
@@ -963,12 +1005,12 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-napi"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
+ "ferrijs-engine",
  "ferrijs-std",
  "libc",
  "libloading",
- "rquickjs",
  "rustc-hash",
  "tokio",
  "url",
@@ -976,7 +1018,7 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-permissions"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -985,22 +1027,23 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-serde"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
+ "ferrijs-engine",
  "quickcheck",
- "rquickjs",
  "serde",
 ]
 
 [[package]]
 name = "ferrijs-std"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "aws-lc-rs",
  "base64-simd",
  "brotli",
  "dunce",
  "either",
+ "ferrijs-engine",
  "ferrijs-permissions",
  "futures-util",
  "half",
@@ -1011,7 +1054,6 @@ dependencies = [
  "notify",
  "percent-encoding",
  "rand",
- "rquickjs",
  "rustc-hash",
  "rustls",
  "rustls-platform-verifier",
@@ -1033,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-test"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1041,12 +1083,12 @@ dependencies = [
  "dunce",
  "ferrijs",
  "ferrijs-bundle",
+ "ferrijs-engine",
  "ferrijs-expect",
  "ferrijs-serde",
  "ferrijs-std",
  "ferrijs-test-runner",
  "regex",
- "rquickjs",
  "rustc-hash",
  "serde",
  "serde_json",
@@ -1057,7 +1099,7 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-test-runner"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -3214,48 +3256,6 @@ dependencies = [
  "libc",
  "untrusted 0.9.0",
  "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "rquickjs"
-version = "0.15.0"
-dependencies = [
- "either",
- "rquickjs-core",
- "rquickjs-macro",
-]
-
-[[package]]
-name = "rquickjs-core"
-version = "0.15.0"
-dependencies = [
- "async-lock",
- "bytes",
- "either",
- "half",
- "hashbrown 0.17.2",
- "relative-path",
- "rquickjs-sys",
-]
-
-[[package]]
-name = "rquickjs-macro"
-version = "0.15.0"
-dependencies = [
- "convert_case",
- "indexmap",
- "proc-macro-crate",
- "proc-macro2",
- "quote",
- "rquickjs-core",
- "syn 3.0.10",
-]
-
-[[package]]
-name = "rquickjs-sys"
-version = "0.15.0"
-dependencies = [
- "cc",
 ]
 
 [[package]]

@@ -13,7 +13,7 @@ categories.workspace = true
 workspace = true
 
 [dependencies]
-ferrijs = { path = "../ferrijs", version = "0.14.0", default-features = false }
+ferrijs = { path = "../ferrijs", version = "0.15.0", default-features = false }
 rquickjs = { workspace = true }
 memchr = "2.7"
 # AST, parser, semantic analyzer, TS/JSX transformer, and codegen.

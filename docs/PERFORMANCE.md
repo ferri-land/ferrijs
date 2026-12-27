@@ -298,7 +298,7 @@ engine from outside is done in it instead:
 Instructions an iteration, `examples/profile`, release build with LTO, one
 thread, the best of three:
 
-| Workload | 0.14.0 | Now | |
+| Workload | 0.14.0 | 0.15.0 | |
 | --- | ---: | ---: | ---: |
 | Realm start | 1,706,675 | 1,468,343 | -14.0% |
 | Minimal realm start | 1,635,553 | 1,386,793 | -15.2% |
