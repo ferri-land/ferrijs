@@ -295,7 +295,7 @@ fn answer<'js>(
     let dir = dir.borrow();
     dir.busy.set(dir.busy.get() + 1);
   }
-  crate::uncaught::queue(ctx, &done, &[])?;
+  crate::uncaught::queue_tick(ctx, &done, &[])?;
   if let Some(callback) = callback {
     check::function(ctx, &callback, "callback")?;
     let args = match result {
@@ -303,7 +303,7 @@ fn answer<'js>(
       Ok(value) => vec![Value::new_null(ctx.clone()), value],
       Err(error) => vec![caught(ctx, error)?],
     };
-    crate::uncaught::queue(ctx, &callback.get()?, &args)?;
+    crate::uncaught::queue_tick(ctx, &callback.get()?, &args)?;
     return Ok(Value::new_undefined(ctx.clone()));
   }
   let (promise, keep, fail) = rquickjs::Promise::new(ctx)?;

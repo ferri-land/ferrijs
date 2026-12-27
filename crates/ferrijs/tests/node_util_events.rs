@@ -37,8 +37,10 @@ async fn util_formats_wraps_and_classifies() {
 
       const asyncish = async (n) => n * 2;
       const backToCallback = util.callbackify(asyncish);
-      let callbackResult = null;
-      backToCallback(21, (err, v) => { callbackResult = err ? `err:${err.message}` : v; });
+      // In a tick, which no number of turns of a promise waits for.
+      const callbackResult = await new Promise((resolve) => {
+        backToCallback(21, (err, v) => resolve(err ? `err:${err.message}` : v));
+      });
 
       let rejected = null;
       try { await failed(); } catch (e) { rejected = e.message; }

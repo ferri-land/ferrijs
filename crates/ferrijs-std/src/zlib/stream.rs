@@ -283,7 +283,7 @@ fn begin<'js>(stream: &Object<'js>, chunk: &Value<'js>, done: Value<'js>) -> Res
   let Some(held) = working(stream)? else {
     let done = done.as_function().cloned();
     if let Some(done) = done {
-      crate::uncaught::queue(ctx, &done, &[])?;
+      crate::uncaught::queue_tick(ctx, &done, &[])?;
     }
     return Ok(nothing);
   };
@@ -568,7 +568,7 @@ const FLUSH: Native = |call| {
   let kind = small(ctx, &kind, "kind", [0, last], full)?;
   if is(&this, "writableFinished")? {
     if let Some(callback) = callback.as_function() {
-      crate::uncaught::queue(ctx, callback, &[])?;
+      crate::uncaught::queue_tick(ctx, callback, &[])?;
     }
   } else if is(&this, "writableEnded")? {
     if check::truthy(&callback)? {
@@ -596,7 +596,7 @@ const PARAMS: Native = |call| {
   if changes {
     queue(&this, 2, Some(level), callback)?;
   } else if let Some(callback) = callback.as_function() {
-    crate::uncaught::queue(ctx, callback, &[])?;
+    crate::uncaught::queue_tick(ctx, callback, &[])?;
   }
   call.undefined()
 };

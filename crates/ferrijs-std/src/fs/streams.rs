@@ -651,7 +651,7 @@ fn write_chunks<'js>(this: &Object<'js>, chunks: Vec<Value<'js>>, callback: Valu
   let bytes = parts.concat();
   let fd = crate::node::check::int(&this.get::<_, Value<'js>>("fd")?).unwrap_or(-1);
   if data::to_standard(ctx, fd, &bytes)? {
-    crate::uncaught::queue(ctx, &done, &[])?;
+    crate::uncaught::queue_tick(ctx, &done, &[])?;
     return Ok(());
   }
   let file = files::get(ctx, fd);
@@ -830,7 +830,7 @@ const CLOSE_WRITE: Native = |call| {
   let callback = call.arg(0);
   if callback.is_function() {
     if check::truthy(&this.get("closed")?)? {
-      crate::uncaught::queue(call.ctx(), &callback.get()?, &[])?;
+      crate::uncaught::queue_tick(call.ctx(), &callback.get()?, &[])?;
       return call.undefined();
     }
     let on: Function<'_> = this.get("on")?;

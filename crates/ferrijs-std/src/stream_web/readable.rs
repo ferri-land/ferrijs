@@ -395,7 +395,7 @@ pub(super) fn tell(w: W<'_, '_>, watchers: &Values, error: Option<Ref<'_, '_>>) 
   for watcher in watchers.take(w) {
     let mut args = vec![watcher.by_ref()];
     args.extend(error.map(|error| w.here(error)));
-    crate::uncaught::tick(
+    crate::uncaught::microtask(
       w.ctx,
       |ctx, args| {
         if let [watcher, args @ ..] = args {

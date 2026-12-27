@@ -420,7 +420,7 @@ fn work_or_tell<'js>(ctx: &Ctx<'js>, work: Result<Work<'js>>, callback: Function
     Ok(work) => work::tell_when_done(ctx, work, callback),
     Err(error) => {
       let error = crate::utils::native::caught(ctx, error)?;
-      crate::uncaught::queue(ctx, &callback, &[error])?;
+      crate::uncaught::queue_tick(ctx, &callback, &[error])?;
     },
   }
   Ok(())

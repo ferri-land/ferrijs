@@ -123,7 +123,7 @@ fn emit_later<'js>(ctx: &Ctx<'js>, watcher: &Value<'js>, name: &str) -> Result<(
     let object: Object<'_> = call.held_as(0)?;
     apply(&object.get("emit")?, object.as_value(), &[call.held(1)])
   })?;
-  crate::uncaught::queue(ctx, &emit, &[])
+  crate::uncaught::queue_tick(ctx, &emit, &[])
 }
 
 /// An instance of one of the two classes, neither of which a script can make.

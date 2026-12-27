@@ -283,7 +283,7 @@ pub(in crate::fs) const WATCH: Native = |call| {
       apply(&object.get("close")?, object.as_value(), &[])
     })?;
     if check::is_aborted(Some(signal))? {
-      crate::uncaught::queue(ctx, &close, &[])?;
+      crate::uncaught::queue_tick(ctx, &close, &[])?;
     } else {
       follow_abort(signal, close.as_value(), true)?;
       let held = [signal.clone().into_value(), close.into_value()];

@@ -8,7 +8,7 @@
 use rquickjs::Result;
 
 use super::{W, bytes, from, pipe, readable, tee, transform, web, writable};
-use crate::uncaught::tick;
+use crate::uncaught::microtask;
 use crate::utils::native::{Call, native_raw};
 use crate::utils::raw::{Own, Ref};
 
@@ -70,7 +70,7 @@ pub(super) fn later(w: W<'_, '_>, on: Ref<'_, '_>, step: Step, settled: Settled<
   };
   let engine = w.engine();
   let (step, kept) = (engine.int(step as i32), engine.bool(kept));
-  tick(
+  microtask(
     w.ctx,
     |ctx, args| {
       let web = web(ctx)?;

@@ -210,7 +210,7 @@ impl Bell {
       return Ok(());
     }
     let engine = Engine::new(ctx);
-    crate::uncaught::tick(
+    crate::uncaught::microtask(
       ctx,
       |ctx, args| {
         resume(ctx, args[0].int().cast_unsigned());

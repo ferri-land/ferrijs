@@ -711,7 +711,7 @@ fn end_with<'js>(child: &Object<'js>, signal: &Object<'js>, kill: Value<'js>) ->
     call.undefined()
   })?;
   if check::is_aborted(Some(signal))? {
-    return crate::uncaught::queue(ctx, &abort, &[]);
+    return crate::uncaught::queue_tick(ctx, &abort, &[]);
   }
   let abort = abort.into_value();
   follow_abort(signal, &abort, true)?;

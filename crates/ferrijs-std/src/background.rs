@@ -112,7 +112,7 @@ pub(crate) async fn turn(ctx: &Ctx<'_>) {
     waiting.0.borrow_mut().push(cx.waker().clone());
     drop(waiting);
     if first {
-      let queued = crate::uncaught::tick(
+      let queued = crate::uncaught::microtask(
         ctx,
         |ctx, _| {
           let woken = ctx.userdata::<Waiting>().map(|waiting| waiting.0.take());

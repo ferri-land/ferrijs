@@ -153,7 +153,7 @@ fn take<'js>(ctx: &Ctx<'js>, own: &Object<'js>, socket: &Object<'js>, is_server:
     return take_connection(ctx, own, socket);
   }
   // Whoever made this one is still to listen to it.
-  crate::uncaught::queue(ctx, &over, &[])
+  crate::uncaught::queue_tick(ctx, &over, &[])
 }
 
 fn take_connection<'js>(ctx: &Ctx<'js>, own: &Object<'js>, socket: &Object<'js>) -> Result<()> {
@@ -451,7 +451,7 @@ const METHODS: &[(&str, i32, Native)] = &[
       return Err(thrown);
     }
     let error = caught(call.ctx(), thrown)?;
-    crate::uncaught::queue(call.ctx(), &callback.get()?, &[error])?;
+    crate::uncaught::queue_tick(call.ctx(), &callback.get()?, &[error])?;
     call.answer(false)
   }),
   ("setKeyCert", 1, |call| {

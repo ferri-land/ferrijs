@@ -1066,5 +1066,5 @@ pub fn set_env_overlay(ctx: &Ctx<'_>, extra: &[(&str, &str)]) -> rquickjs::Resul
 pub(crate) fn next_tick<'js>(ctx: Ctx<'js>, cb: Value<'js>, args: Rest<Value<'js>>) -> rquickjs::Result<()> {
   super::check::function(&ctx, &cb, "callback")?;
   let cb: Function<'js> = cb.get()?;
-  crate::uncaught::queue(&ctx, &cb, &args.0)
+  crate::uncaught::queue_tick(&ctx, &cb, &args.0)
 }

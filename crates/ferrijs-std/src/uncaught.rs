@@ -196,24 +196,49 @@ unsafe extern "C" fn call_job(ctx: *mut qjs::JSContext, argc: qjs::c_int, argv: 
 ///
 /// When the engine cannot allocate the job.
 pub fn queue<'js>(ctx: &Ctx<'js>, callback: &Function<'js>, args: &[Value<'js>]) -> rquickjs::Result<()> {
+  enqueue(ctx, qjs::JS_EnqueueJob, callback, args)
+}
+
+/// The same as `process.nextTick` does it: ahead of every microtask that waits.
+///
+/// # Errors
+///
+/// When the engine cannot allocate the job.
+pub fn queue_tick<'js>(ctx: &Ctx<'js>, callback: &Function<'js>, args: &[Value<'js>]) -> rquickjs::Result<()> {
+  enqueue(ctx, qjs::JS_EnqueueTick, callback, args)
+}
+
+/// Which of the engine's queues a job goes to.
+type Enqueue = unsafe extern "C" fn(*mut qjs::JSContext, qjs::JSJobFunc, qjs::c_int, *mut qjs::JSValue) -> qjs::c_int;
+
+fn enqueue<'js>(ctx: &Ctx<'js>, to: Enqueue, callback: &Function<'js>, args: &[Value<'js>]) -> rquickjs::Result<()> {
   let mut argv = Vec::with_capacity(args.len() + 1);
   argv.push(callback.as_raw());
   argv.extend(args.iter().map(Value::as_raw));
   let count = qjs::c_int::try_from(argv.len()).map_err(|_| rquickjs::Error::Unknown)?;
   // SAFETY: the job queue duplicates every argument it is handed, so the
   // borrowed values outlive nothing here.
-  if unsafe { qjs::JS_EnqueueJob(ctx.as_raw().as_ptr(), Some(call_job), count, argv.as_mut_ptr()) } < 0 {
+  if unsafe { to(ctx.as_raw().as_ptr(), Some(call_job), count, argv.as_mut_ptr()) } < 0 {
     return Err(rquickjs::Error::Exception);
   }
   Ok(())
 }
 
-/// What a [`tick`] runs.
+/// What a [`tick`] or a [`microtask`] runs.
 pub(crate) type Tick = for<'a, 'js> fn(&'a Ctx<'js>, &[Ref<'a, 'a>]) -> rquickjs::Result<()>;
 
-/// `body(args)` as a microtask, in the asynchronous context of now, with its
-/// throw reported: `process.nextTick` with no function made for it.
+/// `body(args)` in the asynchronous context of now, with its throw reported:
+/// `process.nextTick` with no function made for it.
 pub(crate) fn tick(ctx: &Ctx<'_>, body: Tick, args: &[Ref<'_, '_>]) -> rquickjs::Result<()> {
+  enqueue_body(ctx, qjs::JS_EnqueueTick, body, args)
+}
+
+/// The same as `queueMicrotask` does it.
+pub(crate) fn microtask(ctx: &Ctx<'_>, body: Tick, args: &[Ref<'_, '_>]) -> rquickjs::Result<()> {
+  enqueue_body(ctx, qjs::JS_EnqueueJob, body, args)
+}
+
+fn enqueue_body(ctx: &Ctx<'_>, to: Enqueue, body: Tick, args: &[Ref<'_, '_>]) -> rquickjs::Result<()> {
   const MOST: usize = 6;
   assert!(args.len() <= MOST, "a tick with too many arguments");
   let engine = Engine::new(ctx);
@@ -227,7 +252,7 @@ pub(crate) fn tick(ctx: &Ctx<'_>, body: Tick, args: &[Ref<'_, '_>]) -> rquickjs:
   #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // A handful.
   let count = (args.len() + 1) as qjs::c_int;
   // SAFETY: the job queue takes references of its own to every argument.
-  if unsafe { qjs::JS_EnqueueJob(engine.raw(), Some(tick_job), count, argv.as_mut_ptr()) } < 0 {
+  if unsafe { to(engine.raw(), Some(tick_job), count, argv.as_mut_ptr()) } < 0 {
     return Err(rquickjs::Error::Exception);
   }
   Ok(())

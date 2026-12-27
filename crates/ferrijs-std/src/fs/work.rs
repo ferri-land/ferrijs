@@ -281,7 +281,7 @@ pub(super) fn callback<'js>(call: &Call<'_, 'js>, op: Op, checks_first: bool) ->
       if !denied {
         return Err(ctx.throw(error));
       }
-      crate::uncaught::queue(ctx, &callback, &[error])?;
+      crate::uncaught::queue_tick(ctx, &callback, &[error])?;
     },
   }
   call.undefined()
