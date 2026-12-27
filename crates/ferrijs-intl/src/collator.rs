@@ -16,6 +16,7 @@ use rquickjs::{Class, Ctx, Exception, Function, JsLifetime, Object, Result, Valu
 
 use crate::locale;
 use crate::options;
+use crate::state::Plain;
 
 pub(crate) struct CollatorCore {
   collator: CollatorBorrowed<'static>,
@@ -26,12 +27,58 @@ pub(crate) struct CollatorCore {
   collation: String,
   numeric: bool,
   case_first: String,
+  /// Whether ASCII goes by [`WEIGHTS`].
+  is_ascii_plain: bool,
+}
+
+/// Where a printable character of ASCII stands in CLDR's root order, a letter where its
+/// other case does. Zero for the others, which are looked over or stand for more.
+const WEIGHTS: [u8; 128] = {
+  let order = br#" _-,;:!?.'"()[]{}@*/\&#%`^+<=>|~$0123456789abcdefghijklmnopqrstuvwxyz"#;
+  let mut weights = [0; 128];
+  let mut at = 0;
+  while at < order.len() {
+    weights[order[at] as usize] = at as u8 + 1;
+    weights[order[at].to_ascii_uppercase() as usize] = at as u8 + 1;
+    at += 1;
+  }
+  weights
+};
+
+/// Languages in which no two letters of ASCII are sorted as one, as `ch` is in some.
+const PLAIN_LANGUAGES: [&str; 11] = ["en", "de", "fr", "es", "it", "pt", "nl", "ru", "ja", "zh", "ko"];
+
+/// The order of two texts as far as [`WEIGHTS`] tell it.
+fn compare_ascii(left: &[u8], right: &[u8]) -> Option<Ordering> {
+  let weight = |text: &[u8], at: usize| match text.get(at) {
+    Some(byte) => WEIGHTS.get(usize::from(*byte)).copied().filter(|weight| *weight != 0),
+    None => Some(0),
+  };
+  // What follows may be a mark that makes another letter of it.
+  let is_whole = |text: &[u8], at: usize| text.get(at + 1).is_none_or(u8::is_ascii);
+  let mut by_case = Ordering::Equal;
+  for at in 0..left.len().max(right.len()) {
+    let (one, other) = (weight(left, at)?, weight(right, at)?);
+    if one != other {
+      return (is_whole(left, at) && is_whole(right, at)).then(|| one.cmp(&other));
+    }
+    if by_case.is_eq() {
+      // The small one is first, which ASCII has last.
+      by_case = right[at].cmp(&left[at]);
+    }
+  }
+  Some(by_case)
 }
 
 impl CollatorCore {
   /// By the engine's own bytes, which are not copied where the text is ASCII.
   fn compare<'js>(&self, left: rquickjs::String<'js>, right: rquickjs::String<'js>) -> Result<Ordering> {
     let (left, right) = (left.to_cstring()?, right.to_cstring()?);
+    if self.is_ascii_plain
+      && let Some(order) = compare_ascii(left.as_bytes(), right.as_bytes())
+    {
+      return Ok(order);
+    }
     Ok(self.collator.compare_utf8(left.as_bytes(), right.as_bytes()))
   }
 }
@@ -105,7 +152,15 @@ pub(crate) fn resolve<'js>(
   }
   let collator = IcuCollator::try_new(prefs, collator_options)
     .map_err(|error| Exception::throw_range(ctx, &format!("Intl.Collator: {error}")))?;
+  let is_ascii_plain = usage == "sort"
+    && sensitivity == "variant"
+    && !ignore_punctuation
+    && co.value.is_none()
+    && kn.value.as_deref() != Some("true")
+    && kf.value.as_deref().is_none_or(|first| first == "false")
+    && PLAIN_LANGUAGES.contains(&found.id.language.as_str());
   let core = Rc::new(CollatorCore {
+    is_ascii_plain,
     collator,
     locale: resolved.to_string(),
     usage,
@@ -232,19 +287,60 @@ pub(crate) fn locale_compare<'js>(
 ) -> Result<i32> {
   let this = crate::prototypes::this_string(&ctx, &this.0, "localeCompare")?;
   let that = text_or_undefined(&ctx, that)?;
-  let defaults =
-    locales.0.as_ref().is_none_or(Value::is_undefined) && options.0.as_ref().is_none_or(Value::is_undefined);
-  let cached = defaults
-    .then(|| crate::state::state(&ctx).ok()?.default_collator.borrow().clone())
-    .flatten();
-  let core = if let Some(core) = cached {
-    core
-  } else {
-    let core = resolve(&ctx, locales.0.as_ref(), options.0)?;
-    if defaults {
-      *crate::state::state(&ctx)?.default_collator.borrow_mut() = Some(Rc::clone(&core));
-    }
-    core
-  };
+  let core = Plain::get_or(
+    &ctx,
+    |state| &state.plain_collators,
+    0,
+    locales.0,
+    options.0,
+    |locales, options| resolve(&ctx, locales.as_ref(), options),
+  )?;
   core.compare(this, that).map(ordering)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Every character against every text of up to two, and of those a 61st against each,
+  /// as the collator itself has them.
+  #[test]
+  #[allow(clippy::expect_used)]
+  fn ascii_goes_as_the_collator_has_it() {
+    let chars: Vec<u8> = (0..128).collect();
+    let mut texts: Vec<Vec<u8>> = vec![Vec::new()];
+    texts.extend(chars.iter().map(|one| vec![*one]));
+    texts.extend(chars.iter().flat_map(|one| chars.iter().map(|two| vec![*one, *two])));
+    texts.extend(
+      [
+        "a\u{301}",
+        "ab\u{301}",
+        "l\u{b7}",
+        "a\u{308}b",
+        "aB",
+        "Ab",
+        "aBc",
+        "AbC",
+      ]
+      .map(|text| text.as_bytes().to_vec()),
+    );
+    for language in PLAIN_LANGUAGES {
+      let locale = icu::locale::Locale::try_from_str(language).expect("a locale");
+      let mut options = CollatorOptions::default();
+      options.strength = Some(Strength::Tertiary);
+      let collator = IcuCollator::try_new(CollatorPreferences::from(&locale), options).expect("a collator");
+      for (at, left) in texts.iter().enumerate() {
+        let (skipped, step) = if at <= chars.len() { (0, 1) } else { (at % 61, 61) };
+        for right in texts.iter().skip(skipped).step_by(step) {
+          if let Some(order) = compare_ascii(left, right) {
+            assert_eq!(
+              order,
+              collator.compare_utf8(left, right),
+              "{language}: {left:?} {right:?}"
+            );
+          }
+        }
+      }
+    }
+  }
 }

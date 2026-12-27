@@ -32,6 +32,7 @@ use writeable::Part;
 use crate::locale;
 use crate::options;
 use crate::parts::{self, JsPart, Recorder};
+use crate::state::Plain;
 
 /// `ToDateTimeOptions`' `required` and `defaults`.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -961,7 +962,14 @@ fn date_method<'js>(
   if time.is_nan() {
     return Ok("Invalid Date".to_owned());
   }
-  let core = resolve(ctx, locales.0.as_ref(), options.0, required, defaults)?;
+  let core = Plain::get_or(
+    ctx,
+    |state| &state.plain_date_time_formats,
+    required as u8,
+    locales.0,
+    options.0,
+    |locales, options| resolve(ctx, locales.as_ref(), options, required, defaults),
+  )?;
   Ok(core.format(time))
 }
 

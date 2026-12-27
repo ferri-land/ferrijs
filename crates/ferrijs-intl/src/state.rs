@@ -13,7 +13,7 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use icu::locale::Locale;
-use rquickjs::{Ctx, Exception, JsLifetime, Result};
+use rquickjs::{Ctx, Exception, JsLifetime, Result, Value};
 use rustc_hash::FxHashMap;
 
 use crate::collator::CollatorCore;
@@ -51,12 +51,71 @@ impl<K: Eq + Hash, V> Cache<K, V> {
   }
 }
 
+/// The locale, the kind and what they resolved to.
+type PlainCall<V> = (Option<String>, u8, Rc<V>);
+
+/// What the built-ins resolved to when called without options and with one
+/// locale as text or none, which is most calls: those skip reading options
+/// and building a key of them.
+pub(crate) struct Plain<V> {
+  kept: RefCell<Vec<PlainCall<V>>>,
+}
+
+impl<V> Default for Plain<V> {
+  fn default() -> Self {
+    Self {
+      kept: RefCell::new(Vec::new()),
+    }
+  }
+}
+
+impl<V> Plain<V> {
+  /// As few as are looked through at once.
+  const MOST: usize = 8;
+
+  /// The one of these arguments, or what `resolve` makes of them. `kind` tells
+  /// apart the methods that share this.
+  pub(crate) fn get_or<'js>(
+    ctx: &Ctx<'js>,
+    of: impl Fn(&State) -> &Self,
+    kind: u8,
+    locales: Option<Value<'js>>,
+    options: Option<Value<'js>>,
+    resolve: impl FnOnce(Option<Value<'js>>, Option<Value<'js>>) -> Result<Rc<V>>,
+  ) -> Result<Rc<V>> {
+    let locales = locales.filter(|value| !value.is_undefined());
+    let options = options.filter(|value| !value.is_undefined());
+    let is_plain = options.is_none() && locales.as_ref().is_none_or(Value::is_string);
+    if !is_plain {
+      return resolve(locales, options);
+    }
+    let text = locales.as_ref().and_then(Value::as_string);
+    let text = text.map(rquickjs::String::to_utf8).transpose()?;
+    let locale = text.as_ref().map(rquickjs::CString::as_str);
+    let found = of(&*state(ctx)?)
+      .kept
+      .borrow()
+      .iter()
+      .find(|(kept, of, _)| *of == kind && kept.as_deref() == locale)
+      .map(|(_, _, core)| Rc::clone(core));
+    if let Some(core) = found {
+      return Ok(core);
+    }
+    let core = resolve(locales.clone(), None)?;
+    let state = state(ctx)?;
+    let mut kept = of(&state).kept.borrow_mut();
+    if kept.len() >= Self::MOST {
+      kept.clear();
+    }
+    kept.push((locale.map(str::to_owned), kind, Rc::clone(&core)));
+    Ok(core)
+  }
+}
+
 pub(crate) struct State {
-  /// What `localeCompare` and `toLocaleString` resolve to when called
-  /// with no locales and no options, which is most calls, kept apart so
-  /// those calls skip building a cache key.
-  pub(crate) default_collator: RefCell<Option<Rc<CollatorCore>>>,
-  pub(crate) default_number_format: RefCell<Option<Rc<NumberFormatCore>>>,
+  pub(crate) plain_collators: Plain<CollatorCore>,
+  pub(crate) plain_number_formats: Plain<NumberFormatCore>,
+  pub(crate) plain_date_time_formats: Plain<DateTimeFormatCore>,
   pub(crate) default_locale: Locale,
   pub(crate) default_time_zone: String,
   pub(crate) collators: Cache<String, CollatorCore>,
@@ -73,8 +132,9 @@ unsafe impl JsLifetime<'_> for State {
 impl State {
   pub(crate) fn new(default_locale: Locale, default_time_zone: String) -> Self {
     Self {
-      default_collator: RefCell::new(None),
-      default_number_format: RefCell::new(None),
+      plain_collators: Plain::default(),
+      plain_number_formats: Plain::default(),
+      plain_date_time_formats: Plain::default(),
       default_locale,
       default_time_zone,
       collators: Cache::default(),

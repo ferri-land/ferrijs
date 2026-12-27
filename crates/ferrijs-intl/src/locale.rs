@@ -10,6 +10,7 @@
 
 use icu::datetime::provider::names::DatetimeNamesWeekdayV1;
 use icu::decimal::provider::{Baked, DecimalSymbolsV1};
+use icu::locale::subtags::language;
 use icu::locale::{LanguageIdentifier, Locale, LocaleCanonicalizer};
 use icu_provider::prelude::*;
 use rquickjs::convert::Coerced;
@@ -131,7 +132,11 @@ pub(crate) fn is_available(id: &LanguageIdentifier) -> bool {
       metadata,
     }
   };
-  let lands = |landed: Option<DataLocale>| landed.is_none_or(|landed| landed.language == id.language);
+  // Norwegian Bokmål is what CLDR has as Norwegian.
+  let is_bokmal = id.language == language!("nb");
+  let lands = |landed: Option<DataLocale>| {
+    landed.is_none_or(|landed| landed.language == id.language || is_bokmal && landed.language == language!("no"))
+  };
   let weekdays = DataProvider::<DatetimeNamesWeekdayV1>::load(
     &icu::datetime::provider::Baked,
     request(DataMarkerAttributes::from_str_or_panic("5")),
@@ -143,14 +148,30 @@ pub(crate) fn is_available(id: &LanguageIdentifier) -> bool {
     .is_ok_and(|response| lands(response.metadata.locale))
 }
 
+/// `BestAvailableLocale(availableLocales, locale)`: what is left of `id` when
+/// subtags are dropped from its end until there is data for it.
+fn best_available(id: &LanguageIdentifier) -> Option<LanguageIdentifier> {
+  let mut id = id.clone();
+  loop {
+    if is_available(&id) {
+      return Some(id);
+    }
+    if !id.variants.is_empty() {
+      id.variants.clear();
+    } else if id.region.take().is_none() && id.script.take().is_none() {
+      return None;
+    }
+  }
+}
+
 /// `ResolveLocale`'s matching step: the first requested locale the
 /// formatters have data for, its Unicode extension kept for the caller
 /// to read its keywords from and every other extension dropped, or the
 /// default locale.
 pub(crate) fn negotiate(requested: &[Locale], default: &Locale) -> Locale {
   for locale in requested {
-    if is_available(&locale.id) {
-      let mut found = Locale::from(locale.id.clone());
+    if let Some(id) = best_available(&locale.id) {
+      let mut found = Locale::from(id);
       found.extensions.unicode.keywords = locale.extensions.unicode.keywords.clone();
       return found;
     }
@@ -171,7 +192,7 @@ pub(crate) fn supported_locales_of<'js>(
   let array = Array::new(ctx.clone())?;
   let mut index = 0;
   for locale in requested {
-    if is_available(&locale.id) {
+    if best_available(&locale.id).is_some() {
       array.set(index, locale.to_string())?;
       index += 1;
     }

@@ -279,6 +279,19 @@ const CASES: &[(&str, &str)] = &[
     "((read) => { new Intl.PluralRules('en', new Proxy({}, { get(_, key) { read.push(key); } })); return read.join(); })([])",
     "localeMatcher,type,notation,compactDisplay,minimumIntegerDigits,minimumFractionDigits,maximumFractionDigits,minimumSignificantDigits,maximumSignificantDigits,roundingIncrement,roundingMode,roundingPriority,trailingZeroDisplay",
   ),
+  (
+    "['nb', 'nb-NO', 'no', 'nn'].map((locale) => new Intl.DateTimeFormat(locale, { timeZone: 'UTC', dateStyle: 'full' }).format(new Date(0)) + new Intl.NumberFormat(locale).format(1234.5)).join('|')",
+    "torsdag 1. januar 19701 234,5|torsdag 1. januar 19701 234,5|torsdag 1. januar 19701 234,5|torsdag 1. januar 19701 234,5",
+  ),
+  ("new Intl.NumberFormat(['xx', 'nb']).resolvedOptions().locale", "nb"),
+  (
+    "['hu-Cyrl', 'ja-Cyrl-JP', 'km-Hant', 'sr-Latn', 'zh-Hant', 'xx-Latn'].map((locale) => new Intl.NumberFormat(locale).resolvedOptions().locale).join()",
+    "hu,ja,km,sr-Latn,zh-Hant,en-US",
+  ),
+  (
+    "Intl.NumberFormat.supportedLocalesOf(['nb', 'hu-Cyrl', 'xx']).join()",
+    "nb,hu-Cyrl",
+  ),
 ];
 
 #[test]

@@ -36,6 +36,7 @@ use writeable::Part;
 use crate::locale;
 use crate::options;
 use crate::parts::{self, JsPart, Recorder};
+use crate::state::Plain;
 use crate::units::UnitNames;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1290,20 +1291,14 @@ pub(crate) fn number_to_locale_string<'js>(
   options: Opt<Value<'js>>,
 ) -> Result<String> {
   let number = this_number(&ctx, &this.0)?;
-  let defaults =
-    locales.0.as_ref().is_none_or(Value::is_undefined) && options.0.as_ref().is_none_or(Value::is_undefined);
-  let cached = defaults
-    .then(|| crate::state::state(&ctx).ok()?.default_number_format.borrow().clone())
-    .flatten();
-  let core = if let Some(core) = cached {
-    core
-  } else {
-    let core = resolve(&ctx, locales.0.as_ref(), options.0)?;
-    if defaults {
-      *crate::state::state(&ctx)?.default_number_format.borrow_mut() = Some(Rc::clone(&core));
-    }
-    core
-  };
+  let core = Plain::get_or(
+    &ctx,
+    |state| &state.plain_number_formats,
+    0,
+    locales.0,
+    options.0,
+    |locales, options| resolve(&ctx, locales.as_ref(), options),
+  )?;
   Ok(core.format(&Numeric::from_f64(number)))
 }
 
