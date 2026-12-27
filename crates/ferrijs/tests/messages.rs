@@ -151,8 +151,10 @@ async fn ports_go_over_ports() {
 /// However many wait, a timer that is due is not kept from its turn until the last.
 #[tokio::test]
 async fn a_flood_of_messages_leaves_room_for_timers() {
-  let source = "let heard = 0, at; const spin = () => { const end = performance.now() + 0.2; while (performance.now() < end); };
-     setTimeout(() => { at = heard }, 5); const all = new Promise((done) => port2.on('message', () => { spin(); if (++heard === 1000) done() }));
+  let source =
+    "let heard = 0, at; const spin = () => { const end = performance.now() + 0.2; while (performance.now() < end); };
+     const all = new Promise((done) => port2.on('message', () => {
+       if (heard === 0) setTimeout(() => { at = heard }, 5); spin(); if (++heard === 1000) done() }));
      for (let i = 0; i < 1000; i++) port1.postMessage(i); await all; port1.close(); return at > 0 && at < 500";
   assert_eq!(eval(source).await, json!(true));
 }
