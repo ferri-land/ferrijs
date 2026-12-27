@@ -3,12 +3,11 @@
 #![allow(unsafe_code)]
 
 use std::ffi::{c_char, c_void};
-use std::fmt::Write as _;
 use std::ptr;
 
 use rquickjs::qjs;
 
-use crate::env::{check_arg, check_env, js_is_exception, js_undefined, preamble, read_val};
+use crate::env::{check_arg, check_env, js_is_exception, preamble, read_val};
 use crate::sys::{
   NAPI_AUTO_LENGTH, Status, ValueType, napi_env, napi_finalize, napi_status, napi_value, napi_valuetype,
   node_api_basic_finalize,
@@ -917,82 +916,7 @@ pub unsafe extern "C" fn napi_create_bigint_words(
   } else {
     unsafe { std::slice::from_raw_parts(words, word_count) }
   };
-  // Trim trailing zero words.
-  let mut top = slice.len();
-  while top > 0 && slice[top - 1] == 0 {
-    top -= 1;
-  }
-  if top == 0 {
-    let v = unsafe { qjs::JS_NewBigInt64(env.ctx, 0) };
-    return match env.check_js(v) {
-      Ok(v) => {
-        unsafe { *result = env.push_value(v) };
-        Status::napi_ok
-      },
-      Err(s) => s,
-    };
-  }
-  if top == 1 && sign_bit == 0 {
-    let v = unsafe { qjs::JS_NewBigUint64(env.ctx, slice[0]) };
-    return match env.check_js(v) {
-      Ok(v) => {
-        unsafe { *result = env.push_value(v) };
-        Status::napi_ok
-      },
-      Err(s) => s,
-    };
-  }
-  if top == 1 && sign_bit != 0 && slice[0] <= (i64::MAX as u64) + 1 {
-    let neg = if slice[0] == (i64::MAX as u64) + 1 {
-      i64::MIN
-    } else {
-      -(slice[0] as i64)
-    };
-    let v = unsafe { qjs::JS_NewBigInt64(env.ctx, neg) };
-    return match env.check_js(v) {
-      Ok(v) => {
-        unsafe { *result = env.push_value(v) };
-        Status::napi_ok
-      },
-      Err(s) => s,
-    };
-  }
-  // The engine makes no BigInt from words, but the constructor reads any
-  // length of hex. That has no sign, so a negative goes in as the two's
-  // complement a word wider and `BigInt.asIntN` reads it back.
-  let mut words = slice[..top].to_vec();
-  if sign_bit != 0 {
-    words.push(0);
-    let mut carry = true;
-    for word in &mut words {
-      (*word, carry) = (!*word).overflowing_add(u64::from(carry));
-    }
-  }
-  let mut hex = String::with_capacity(words.len() * 16 + 2);
-  hex.push_str("0x");
-  for word in words.iter().rev() {
-    let _ = write!(hex, "{word:016x}");
-  }
-  let ctor = match unsafe { env.get_builtin_ctor(|b| &mut b.bigint_ctor, c"BigInt") } {
-    Ok(c) => c,
-    Err(s) => return s,
-  };
-  let ctx = env.ctx;
-  let text = unsafe { qjs::JS_NewStringLen(ctx, hex.as_ptr().cast(), hex.len() as qjs::size_t) };
-  let mut args = [text];
-  let mut big = unsafe { qjs::JS_Call(ctx, ctor, js_undefined(), 1, args.as_mut_ptr()) };
-  unsafe { qjs::JS_FreeValue(ctx, text) };
-  if sign_bit != 0 && !js_is_exception(big) {
-    let bits = i32::try_from(words.len() * 64).unwrap_or(i32::MAX);
-    let mut args = [qjs::JS_MKVAL(qjs::JS_TAG_INT, bits), big];
-    let unsigned = big;
-    unsafe {
-      let as_int = qjs::JS_GetPropertyStr(ctx, ctor, c"asIntN".as_ptr());
-      big = qjs::JS_Call(ctx, as_int, ctor, 2, args.as_mut_ptr());
-      qjs::JS_FreeValue(ctx, as_int);
-      qjs::JS_FreeValue(ctx, unsigned);
-    }
-  }
+  let big = unsafe { qjs::JS_NewBigIntWords(env.ctx, sign_bit != 0, slice.len() as _, slice.as_ptr()) };
   match env.check_js(big) {
     Ok(big) => {
       unsafe { *result = env.push_value(big) };
@@ -1002,42 +926,13 @@ pub unsafe extern "C" fn napi_create_bigint_words(
   }
 }
 
-/// Parse a QuickJS BigInt into `(negative, little_endian_u64_words)` via `.toString(16)`.
-unsafe fn bigint_to_words(ctx: *mut qjs::JSContext, val: qjs::JSValue) -> Result<(bool, Vec<u64>), napi_status> {
-  let to_str = unsafe { qjs::JS_GetPropertyStr(ctx, val, c"toString".as_ptr()) };
-  if js_is_exception(to_str) {
-    return Err(Status::napi_pending_exception);
-  }
-  let mut radix = [qjs::JS_MKVAL(qjs::JS_TAG_INT, 16)];
-  let s = unsafe { qjs::JS_Call(ctx, to_str, val, 1, radix.as_mut_ptr()) };
-  unsafe { qjs::JS_FreeValue(ctx, to_str) };
-  if js_is_exception(s) {
-    return Err(Status::napi_pending_exception);
-  }
-  let mut len: qjs::size_t = 0;
-  let cstr = unsafe { qjs::JS_ToCStringLen2(ctx, &raw mut len, s, false) };
-  unsafe { qjs::JS_FreeValue(ctx, s) };
-  if cstr.is_null() {
-    return Err(Status::napi_pending_exception);
-  }
-  let raw = unsafe { std::slice::from_raw_parts(cstr.cast::<u8>(), usize::try_from(len).unwrap_or(0)) };
-  let text = std::str::from_utf8(raw).unwrap_or("0");
-  let (neg, hex) = match text.strip_prefix('-') {
-    Some(rest) => (true, rest),
-    None => (false, text),
-  };
-  let mut words = Vec::with_capacity(hex.len().div_ceil(16));
-  if hex != "0" {
-    let mut end = hex.len();
-    while end > 0 {
-      let start = end.saturating_sub(16);
-      let w = u64::from_str_radix(&hex[start..end], 16).unwrap_or(0);
-      words.push(w);
-      end = start;
-    }
-  }
-  unsafe { qjs::JS_FreeCString(ctx, cstr) };
-  Ok((neg, words))
+/// Whether a `BigInt` is negative, and its absolute value in words, the lowest first.
+unsafe fn bigint_to_words(val: qjs::JSValue) -> (bool, Vec<u64>) {
+  let mut is_negative = false;
+  let count = unsafe { qjs::JS_GetBigIntWords(val, &raw mut is_negative, 0, ptr::null_mut()) };
+  let mut words = vec![0; count as usize];
+  unsafe { qjs::JS_GetBigIntWords(val, ptr::null_mut(), count, words.as_mut_ptr()) };
+  (is_negative, words)
 }
 
 #[unsafe(no_mangle)]
@@ -1066,10 +961,7 @@ pub unsafe extern "C" fn napi_get_value_bigint_int64(
     }
     return Status::napi_ok;
   }
-  let (neg, words) = match unsafe { bigint_to_words(env.ctx, val) } {
-    Ok(x) => x,
-    Err(s) => return env.set_last_error(s),
-  };
+  let (neg, words) = unsafe { bigint_to_words(val) };
   let low = words.first().copied().unwrap_or(0);
   let (val_i64, is_lossless) = if words.is_empty() {
     (0i64, true)
@@ -1112,10 +1004,7 @@ pub unsafe extern "C" fn napi_get_value_bigint_uint64(
     }
     return Status::napi_ok;
   }
-  let (neg, words) = match unsafe { bigint_to_words(env.ctx, val) } {
-    Ok(x) => x,
-    Err(s) => return env.set_last_error(s),
-  };
+  let (neg, words) = unsafe { bigint_to_words(val) };
   let low = words.first().copied().unwrap_or(0);
   let (val_u64, is_lossless) = if words.is_empty() {
     (0u64, true)
@@ -1145,10 +1034,7 @@ pub unsafe extern "C" fn napi_get_value_bigint_words(
   if !is_bigint(val) {
     return env.set_last_error(Status::napi_bigint_expected);
   }
-  let (neg, all_words) = match unsafe { bigint_to_words(env.ctx, val) } {
-    Ok(x) => x,
-    Err(s) => return env.set_last_error(s),
-  };
+  let (neg, all_words) = unsafe { bigint_to_words(val) };
   if !sign_bit.is_null() {
     unsafe { *sign_bit = i32::from(neg && !all_words.is_empty()) };
   }

@@ -305,6 +305,13 @@ impl<'c> Engine<'c> {
     self.plain(unsafe { qjs::JS_NewNumber(self.ctx, number) })
   }
 
+  /// What every async iterator of the language inherits.
+  #[must_use]
+  pub fn async_iterator_prototype(self) -> Own<'c> {
+    // SAFETY: a live context.
+    self.plain(unsafe { qjs::JS_GetAsyncIteratorPrototype(self.ctx) })
+  }
+
   /// An empty `Map`, or a `Set`, of the engine's own class.
   pub fn collection(self, is_map: bool) -> Result<Own<'c>> {
     // SAFETY: a live context.

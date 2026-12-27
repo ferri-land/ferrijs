@@ -36,17 +36,13 @@ impl Held for Iterating {
 type Iterates<'a> = Kept<'a, Iterating>;
 
 impl<'js> W<'_, 'js> {
-  /// The prototype of the iterators. What it inherits has no name in the
-  /// language: only an async generator, which only syntax makes, leads to it.
+  /// The prototype of the iterators.
   fn iterator_prototype(self) -> Result<Value<'js>> {
     if let Some(made) = self.s.iterator.get() {
       return Ok(made.clone());
     }
-    let mut line: Option<Object<'js>> = Some(self.ctx.eval("(async function* () {})()")?);
-    for _ in 0..3 {
-      line = line.and_then(|object| object.get_prototype());
-    }
-    let prototype = Object::new_proto(self.ctx.clone(), line.as_ref())?;
+    let line = self.engine().async_iterator_prototype();
+    let prototype: Object<'js> = self.engine().object(line.by_ref())?.into_value(self.ctx).get()?;
     methods(
       &prototype,
       true,

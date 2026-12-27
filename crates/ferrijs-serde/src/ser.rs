@@ -1,6 +1,6 @@
 use alloc::string::ToString as _;
 
-use rquickjs::{Array, BigInt, Ctx, Object, String as JSString, TypedArray, Value, object::Property};
+use rquickjs::{Array, BigInt, Ctx, Object, String as JSString, TypedArray, Value, object::Property, qjs};
 use serde::{Serialize, ser};
 
 use crate::err::{Error, Result};
@@ -155,14 +155,14 @@ impl<'js, 'se> ser::Serializer for &'se mut Serializer<'js> {
   fn serialize_i128(self, v: i128) -> Result<Self::Ok> {
     match i64::try_from(v) {
       Ok(v) => self.serialize_i64(v),
-      Err(_) => big_int_literal(&self.context, v),
+      Err(_) => wide_big_int(&self.context, v < 0, v.unsigned_abs()),
     }
   }
 
   fn serialize_u128(self, v: u128) -> Result<Self::Ok> {
     match u64::try_from(v) {
       Ok(v) => self.serialize_u64(v),
-      Err(_) => big_int_literal(&self.context, v),
+      Err(_) => wide_big_int(&self.context, false, v),
     }
   }
 
@@ -285,11 +285,20 @@ impl<'js, 'se> ser::Serializer for &'se mut Serializer<'js> {
   }
 }
 
-/// A `BigInt` past 64 bits. The engine's API builds one from an `i64` or
-/// a `u64` only, so a wider value is read back from its decimal literal,
-/// which cannot reach anything a script defined.
-fn big_int_literal<'js>(ctx: &Ctx<'js>, v: impl core::fmt::Display) -> Result<Value<'js>> {
-  ctx.eval(alloc::format!("{v}n")).map_err(Error::new)
+/// A `BigInt` of any width, by its sign and its absolute value.
+#[allow(clippy::cast_possible_truncation)] // The two halves of it.
+fn wide_big_int<'js>(ctx: &Ctx<'js>, is_negative: bool, value: u128) -> Result<Value<'js>> {
+  let words = [value as u64, (value >> 64) as u64];
+  // SAFETY: a live context, and two words that are read for the call.
+  let value = unsafe {
+    let made = qjs::JS_NewBigIntWords(ctx.as_raw().as_ptr(), is_negative, words.len() as _, words.as_ptr());
+    Value::from_raw(ctx.clone(), made)
+  };
+  // SAFETY: only looked at.
+  if unsafe { qjs::JS_IsException(value.as_raw()) } {
+    return Err(Error::new(rquickjs::Error::Exception));
+  }
+  Ok(value)
 }
 
 impl<'js> ser::SerializeSeq for SeqSerializer<'_, 'js> {

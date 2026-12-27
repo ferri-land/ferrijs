@@ -145,7 +145,10 @@ pub fn abi_tag() -> &'static str {
     let qjs = unsafe { std::ffi::CStr::from_ptr(rquickjs::qjs::JS_GetVersion()) }
       .to_str()
       .unwrap_or("unknown");
-    let format = bytecode_format().map_or_else(|| "unknown".to_owned(), |v| v.to_string());
+    // Not every change of it moves the version: 0.16.2 has shipped with both 27 and 28.
+    // SAFETY: answers a constant.
+    #[allow(unsafe_code)]
+    let format = unsafe { rquickjs::qjs::JS_GetBytecodeVersion() };
     let endian = if cfg!(target_endian = "big") { "be" } else { "le" };
     format!(
       "fjbc1-v{}-qjs{qjs}-bc{format}-{}-{endian}-p{}",
@@ -153,30 +156,6 @@ pub fn abi_tag() -> &'static str {
       std::env::consts::ARCH,
       std::mem::size_of::<usize>() * 8,
     )
-  })
-}
-
-/// The engine's `BC_VERSION`, which `JS_WriteObject` emits as its first
-/// byte and `QuickJS` exports no other way. quickjs-ng bumps it on a
-/// bytecode format change without necessarily moving `JS_GetVersion()`:
-/// 0.16.2 has shipped writing both 27 and 28.
-fn bytecode_format() -> Option<u8> {
-  use rquickjs::context::intrinsic;
-
-  let rt = rquickjs::Runtime::new().ok()?;
-  // Compiling an empty module only needs the base objects and parser/eval
-  // intrinsic; building `Context::full` would instantiate every JS intrinsic
-  // on startup only to discard it immediately after reading byte 0.
-  let ctx = rquickjs::Context::custom::<(intrinsic::Eval,)>(&rt).ok()?;
-  ctx.with(|ctx| {
-    let module = rquickjs::Module::declare(ctx, "fjbc", "").ok()?;
-    let bytes = module
-      .write(rquickjs::WriteOptions {
-        endianness: rquickjs::WriteOptionsEndianness::Native,
-        ..Default::default()
-      })
-      .ok()?;
-    bytes.first().copied()
   })
 }
 
