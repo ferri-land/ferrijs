@@ -198,21 +198,16 @@ impl<'c, 'js> Cloning<'c, 'js> {
   }
 
   fn collection(&mut self, value: Ref<'_, 'c>, is_map: bool) -> Result<Own<'c>> {
-    let copy = self.construct(if is_map { "Map" } else { "Set" }, &[])?;
+    let copy = self.engine.collection(is_map)?;
     let copy = self.remember(value, copy);
-    let into = copy.by_ref().to_value(self.ctx);
-    let into: Object<'js> = into.get()?;
-    let add: Function<'js> = into.get(if is_map { "set" } else { "add" })?;
     // All of it is read first: a getter further in could change it.
-    let mut entries = wire::entries(&value.to_value(self.ctx), is_map)?.into_iter();
-    while let Some(key) = entries.next() {
-      let key = self.copy(self.own(key).by_ref())?.into_value(self.ctx);
-      if is_map && let Some(item) = entries.next() {
-        let item = self.copy(self.own(item).by_ref())?.into_value(self.ctx);
-        add.call::<_, ()>((This(into.clone()), key, item))?;
-      } else {
-        add.call::<_, ()>((This(into.clone()), key))?;
-      }
+    for (key, item) in value.entries(usize::MAX)?.iter() {
+      let key = self.copy(key)?;
+      let item = match item {
+        Some(item) => self.copy(item)?,
+        None => self.engine.undefined(),
+      };
+      copy.by_ref().insert_entry(key.by_ref(), item.by_ref())?;
     }
     Ok(copy)
   }

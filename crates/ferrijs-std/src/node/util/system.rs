@@ -39,8 +39,7 @@ pub(super) fn error_message<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
 }
 
 pub(super) fn error_map<'js>(call: Call<'_, 'js>) -> Result<Value<'js>> {
-  let class: Constructor<'js> = call.ctx().globals().get("Map")?;
-  class.construct((system_error::names(call.ctx())?,))
+  Ok(call.give(system_error::names(call.engine())?))
 }
 
 /// `_errnoException(err, syscall[, original])`.

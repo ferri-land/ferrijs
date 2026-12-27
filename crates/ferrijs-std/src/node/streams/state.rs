@@ -682,8 +682,13 @@ fn awaited<'js>(k: K<'_, 'js>, state: &State, call: &Call<'_, 'js>) -> Result<Va
       .collect()
   };
   if state.has(reading::MULTI_AWAIT_DRAIN) {
-    let class: rquickjs::function::Constructor<'js> = k.ctx.globals().get("Set")?;
-    return class.construct((waiting,));
+    let set = k.engine().collection(false)?;
+    for one in &waiting {
+      set
+        .by_ref()
+        .insert_entry(Ref::of(one), k.engine().undefined().by_ref())?;
+    }
+    return Ok(call.give(set));
   }
   match waiting.into_iter().next() {
     Some(one) => Ok(one),

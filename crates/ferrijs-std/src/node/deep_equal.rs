@@ -8,7 +8,7 @@ use rquickjs::{Class, Ctx, Result, Value, qjs};
 
 use super::util::types::{Class as Kind, class_of};
 use crate::url::url_class::URL;
-use crate::utils::raw::{Engine, Id, Keys, Own, Ref, Stack};
+use crate::utils::raw::{Engine, Id, Keys, Ref, Stack};
 
 /// How two values are to be equal.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -242,8 +242,8 @@ impl<'c> Comparison<'c, '_> {
     match kind {
       Kind::WeakMap | Kind::WeakSet | Kind::Promise => Ok(false),
       Kind::Set | Kind::Map => {
-        let (size, wanted) = (self.size(a)?, self.size(b)?);
-        Ok(size.total_cmp(&wanted).is_eq() || (self.is_partial() && size > wanted))
+        let (size, wanted) = (a.entry_count(), b.entry_count());
+        Ok(size == wanted || (self.is_partial() && size > wanted))
       },
       Kind::Date => {
         let name = Id::known(PredefinedAtom::ValueOf);
@@ -422,35 +422,6 @@ impl<'c> Comparison<'c, '_> {
     Ok(true)
   }
 
-  fn size(&self, of: Ref<'_, 'c>) -> Result<f64> {
-    of.get(self.name("size")?)?.by_ref().to_number()
-  }
-
-  /// What a `Set` holds, or the keys of a `Map`.
-  fn members(&self, of: Ref<'_, 'c>) -> Result<Vec<Own<'c>>> {
-    let iterator = of.invoke(self.name("keys")?, &[])?;
-    let iterator = iterator.by_ref();
-    let next = iterator.get(Id::known(PredefinedAtom::Next))?;
-    let (done, value) = (Id::known(PredefinedAtom::Done), Id::known(PredefinedAtom::Value));
-    let mut members = Vec::new();
-    loop {
-      let step = next.by_ref().call(iterator, &[])?;
-      if step.by_ref().get(done)?.by_ref().is_true() {
-        return Ok(members);
-      }
-      members.push(step.by_ref().get(value)?);
-    }
-  }
-
-  fn has(&self, of: Ref<'_, 'c>, member: Ref<'_, 'c>) -> Result<bool> {
-    let has = of.invoke(Id::known(PredefinedAtom::Has), &[member])?;
-    Ok(has.by_ref().is_true())
-  }
-
-  fn value_of(&self, map: Ref<'_, 'c>, key: Ref<'_, 'c>) -> Result<Own<'c>> {
-    map.invoke(self.name("get")?, &[key])
-  }
-
   /// Whether a primitive that is not there may loosely be another that is.
   fn may_be_another(&self, member: Ref<'_, 'c>) -> Result<bool> {
     if self.is_strict() || is_plain_object(member) {
@@ -463,10 +434,11 @@ impl<'c> Comparison<'c, '_> {
   }
 
   fn sets(&mut self, a: Ref<'_, 'c>, b: Ref<'_, 'c>) -> Result<bool> {
+    let wanted = b.entries(usize::MAX)?;
     let mut missing = Vec::new();
-    for member in self.members(b)? {
-      if !self.has(a, member.by_ref())? {
-        if !is_plain_object(member.by_ref()) && !self.may_be_another(member.by_ref())? {
+    for (member, _) in wanted.iter() {
+      if !a.has_entry(member) {
+        if !is_plain_object(member) && !self.may_be_another(member)? {
           return Ok(false);
         }
         missing.push(member);
@@ -475,13 +447,13 @@ impl<'c> Comparison<'c, '_> {
     if missing.is_empty() {
       return Ok(true);
     }
-    for member in self.members(a)? {
-      if self.has(b, member.by_ref())? {
+    for (member, _) in a.entries(usize::MAX)?.iter() {
+      if b.has_entry(member) {
         continue;
       }
       let mut found = None;
       for (at, wanted) in missing.iter().enumerate() {
-        if self.equal(member.by_ref(), wanted.by_ref())? {
+        if self.equal(member, *wanted)? {
           found = Some(at);
           break;
         }
@@ -496,37 +468,36 @@ impl<'c> Comparison<'c, '_> {
   }
 
   fn maps(&mut self, a: Ref<'_, 'c>, b: Ref<'_, 'c>) -> Result<bool> {
+    let wanted = b.entries(usize::MAX)?;
     let mut missing = Vec::new();
-    for key in self.members(b)? {
-      if is_plain_object(key.by_ref()) {
-        missing.push(key);
-        continue;
+    for (key, value) in wanted.iter() {
+      let value = value.unwrap_or(key);
+      if !is_plain_object(key) {
+        if let Some(own) = a.entry(key)
+          && self.equal(own.by_ref(), value)?
+        {
+          continue;
+        }
+        if !self.may_be_another(key)? {
+          return Ok(false);
+        }
       }
-      let wanted = self.value_of(b, key.by_ref())?;
-      if self.has(a, key.by_ref())? && self.equal(self.value_of(a, key.by_ref())?.by_ref(), wanted.by_ref())? {
-        continue;
-      }
-      if !self.may_be_another(key.by_ref())? {
-        return Ok(false);
-      }
-      missing.push(key);
+      missing.push((key, value));
     }
     if missing.is_empty() {
       return Ok(true);
     }
-    for key in self.members(a)? {
-      let value = self.value_of(a, key.by_ref())?;
-      if !is_plain_object(key.by_ref())
-        && self.has(b, key.by_ref())?
-        && (self.is_strict() || self.equal(value.by_ref(), self.value_of(b, key.by_ref())?.by_ref())?)
+    for (key, value) in a.entries(usize::MAX)?.iter() {
+      let value = value.unwrap_or(key);
+      if !is_plain_object(key)
+        && let Some(wanted) = b.entry(key)
+        && (self.is_strict() || self.equal(value, wanted.by_ref())?)
       {
         continue;
       }
       let mut found = None;
-      for (at, wanted) in missing.iter().enumerate() {
-        if self.equal(key.by_ref(), wanted.by_ref())?
-          && self.equal(value.by_ref(), self.value_of(b, wanted.by_ref())?.by_ref())?
-        {
+      for (at, (other, wanted)) in missing.iter().enumerate() {
+        if self.equal(key, *other)? && self.equal(value, *wanted)? {
           found = Some(at);
           break;
         }

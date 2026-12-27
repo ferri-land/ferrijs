@@ -25,6 +25,7 @@ use rquickjs::{Ctx, Object, Value};
 use rustc_hash::FxHashMap;
 
 use ferrijs_std::node::inspect::{Inspector, MAX_DEPTH, width};
+use ferrijs_std::utils::raw::Ref;
 
 use crate::console::{ConsoleCapture, strip_ansi};
 use crate::result::ConsoleLevel;
@@ -309,18 +310,6 @@ fn cell(inspector: Inspector, value: &Value<'_>) -> rquickjs::Result<String> {
   Ok(out)
 }
 
-fn is_a(object: &Object<'_>, class: &str) -> rquickjs::Result<bool> {
-  let class: Value<'_> = object.ctx().globals().get(class)?;
-  Ok(class.as_object().is_some_and(|class| object.is_instance_of(class)))
-}
-
-/// The entries of a `Map` or a `Set`, without calling what a script may have put on it.
-fn spread<'js>(object: &Object<'js>) -> rquickjs::Result<Vec<Value<'js>>> {
-  let array: Object<'js> = object.ctx().globals().get("Array")?;
-  let from: rquickjs::Function<'js> = array.get("from")?;
-  from.call((object.clone(),))
-}
-
 /// The table of `data`, or `None` when it has no parts, in which case it is logged.
 fn build_table(inspector: Inspector, data: &Value<'_>, filter: Option<&[String]>) -> rquickjs::Result<Option<Table>> {
   let Some(object) = data.as_object().filter(|_| !data.is_function()) else {
@@ -338,18 +327,22 @@ fn build_table(inspector: Inspector, data: &Value<'_>, filter: Option<&[String]>
         .collect(),
     }))
   };
-  if is_a(object, "Map")? {
-    let mut cells = Vec::new();
-    for entry in spread(object)? {
-      let entry: rquickjs::Array<'_> = entry.get()?;
-      cells.push(vec![cell(inspector, &entry.get(0)?)?, cell(inspector, &entry.get(1)?)?]);
-    }
-    return numbered(&["Key", VALUES_COLUMN], cells);
-  }
-  if is_a(object, "Set")? {
-    let values = spread(object)?;
-    let cells = values.iter().map(|value| Ok(vec![cell(inspector, value)?]));
-    return numbered(&[VALUES_COLUMN], cells.collect::<rquickjs::Result<_>>()?);
+  let collection = Ref::of(data);
+  if collection.entry_count().is_some() {
+    let entries = collection.entries(usize::MAX)?;
+    let shown = |value: Ref<'_, '_>| cell(inspector, &value.to_value(data.ctx()));
+    let cells = entries.iter().map(|(key, value)| {
+      let mut cells = vec![shown(key)?];
+      cells.extend(value.map(shown).transpose()?);
+      Ok(cells)
+    });
+    let cells = cells.collect::<rquickjs::Result<_>>()?;
+    let names: &[&str] = if collection.is_map() {
+      &["Key", VALUES_COLUMN]
+    } else {
+      &[VALUES_COLUMN]
+    };
+    return numbered(names, cells);
   }
 
   let mut columns: Vec<String> = filter.unwrap_or_default().to_vec();

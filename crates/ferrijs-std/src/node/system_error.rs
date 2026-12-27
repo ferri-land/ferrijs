@@ -1,7 +1,9 @@
 use std::fmt::Write as _;
 use std::io;
 
-use rquickjs::{Array, Ctx, IntoJs as _, Object, Result, Value};
+use rquickjs::{Ctx, IntoJs as _, Object, Result, Value};
+
+use crate::utils::raw::{Engine, Own};
 
 /// Node's name for an operating system error, and what libuv says of it.
 const ERRORS: &[(i32, &str, &str)] = &[
@@ -184,16 +186,14 @@ pub(crate) fn known(number: i32) -> Option<(&'static str, &'static str)> {
 
 /// `[-errno, [name, message]]` for each error known by name, as
 /// `util.getSystemErrorMap` lists them.
-pub(crate) fn names<'js>(ctx: &Ctx<'js>) -> Result<Array<'js>> {
-  let entries = Array::new(ctx.clone())?;
-  for (index, (errno, name, message)) in ERRORS.iter().chain(RARE).enumerate() {
-    let named = Array::new(ctx.clone())?;
-    named.set(0, *name)?;
-    named.set(1, *message)?;
-    let entry = Array::new(ctx.clone())?;
-    entry.set(0, -errno)?;
-    entry.set(1, named)?;
-    entries.set(index, entry)?;
+pub(crate) fn names(engine: Engine<'_>) -> Result<Own<'_>> {
+  let entries = engine.collection(true)?;
+  for (errno, name, message) in ERRORS.iter().chain(RARE) {
+    let (name, message) = (engine.text(name.as_bytes())?, engine.text(message.as_bytes())?);
+    let named = engine.list(&[name.by_ref(), message.by_ref()])?;
+    entries
+      .by_ref()
+      .insert_entry(engine.int(-errno).by_ref(), named.by_ref())?;
   }
   Ok(entries)
 }

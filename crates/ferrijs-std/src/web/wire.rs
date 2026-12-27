@@ -812,14 +812,16 @@ impl<'c, 'js> Writer<'c, 'js, '_> {
 
   fn collection(&mut self, value: Ref<'_, 'c>, is_map: bool) -> Result<()> {
     // All of it is read first: a getter further in could change it.
-    let entries = entries(&value.to_value(self.ctx), is_map)?;
+    let entries = value.entries(usize::MAX)?;
     self.tag(if is_map { tag::MAP } else { tag::SET })?;
-    for entry in &entries {
-      let entry = Own::from_value(entry.clone(), self.engine);
-      self.value(entry.by_ref())?;
+    for (key, item) in entries.iter() {
+      self.value(key)?;
+      if let Some(item) = item {
+        self.value(item)?;
+      }
     }
     self.tag(if is_map { tag::MAP_END } else { tag::SET_END })?;
-    self.count(entries.len())
+    self.count(entries.len() * if is_map { 2 } else { 1 })
   }
 
   fn error(&mut self, value: Ref<'_, 'c>) -> Result<()> {
@@ -984,23 +986,6 @@ fn fill(buffer: &Object<'_>, bytes: &[u8]) {
       std::ptr::copy_nonoverlapping(bytes.as_ptr(), raw.cast::<u8>().as_ptr(), bytes.len());
     }
   }
-}
-
-/// What is in a `Map`, each key before its value, or in a `Set`.
-pub(crate) fn entries<'js>(value: &Value<'js>, is_map: bool) -> Result<Vec<Value<'js>>> {
-  // The engine goes over its own collections without an object for every step.
-  let from: Function<'js> = value.ctx().globals().get::<_, Object<'js>>("Array")?.get("from")?;
-  let list: rquickjs::Array<'js> = from.call((value.clone(),))?;
-  if !is_map {
-    return list.iter().collect();
-  }
-  let mut found = Vec::with_capacity(list.len() * 2);
-  for pair in list.iter::<rquickjs::Array<'js>>() {
-    let pair = pair?;
-    found.push(pair.get(0)?);
-    found.push(pair.get(1)?);
-  }
-  Ok(found)
 }
 
 /// How V8 names a value that it cannot clone.
@@ -1807,15 +1792,9 @@ impl<'c, 'js> Reader<'c, 'js, '_> {
   }
 
   fn collection(&mut self, is_map: bool) -> Result<Own<'c>> {
-    let made = self
-      .global(if is_map { "Map" } else { "Set" })?
-      .by_ref()
-      .construct(&[])?;
+    let made = self.engine.collection(is_map)?;
     let number = self.next();
     self.remember(number, made.by_ref())?;
-    let add = made
-      .by_ref()
-      .get(Name::new(self.ctx, if is_map { "set" } else { "add" })?.id())?;
     let mut count = 0;
     loop {
       if wrong(self.from.peek())? == if is_map { tag::MAP_END } else { tag::SET_END } {
@@ -1825,10 +1804,12 @@ impl<'c, 'js> Reader<'c, 'js, '_> {
       let key = self.value()?;
       if is_map {
         let item = self.value()?;
-        add.by_ref().call(made.by_ref(), &[key.by_ref(), item.by_ref()])?;
+        made.by_ref().insert_entry(key.by_ref(), item.by_ref())?;
         count += 2;
       } else {
-        add.by_ref().call(made.by_ref(), &[key.by_ref()])?;
+        made
+          .by_ref()
+          .insert_entry(key.by_ref(), self.engine.undefined().by_ref())?;
         count += 1;
       }
     }

@@ -5,9 +5,7 @@ use ferrijs_std::node::util::types::{Class, kind};
 use ferrijs_std::utils::literal::literal;
 use ferrijs_std::utils::raw::{Engine, Id, Key, Name, Own, Ref};
 
-use super::{
-  Ctx, Function, JsType, JsonValue, LiveValue, Value, cached_error, cached_symbol, serde_from_js, type_error,
-};
+use super::{Ctx, Function, JsType, JsonValue, LiveValue, Value, cached_error, cached_symbol, serde_from_js};
 
 /// A live JS value under assertion — the host half of
 /// [`ferrijs_expect::LiveValue`]. Every method here is one JS
@@ -282,16 +280,15 @@ impl<'a> LiveValue for JsLive<'a, '_> {
       },
       Class::Error => self.error()?,
       Class::Map => {
-        let pairs = self.all()?.into_iter().map(|pair| {
-          if !pair.as_ref().is_array() {
-            return Err(type_error(self.ctx, "expect: a Map entry was not a [key, value] pair"));
-          }
-          let part = |at| Ok::<_, rquickjs::Error>(self.made(pair.as_ref().at(at)?));
-          Ok((part(0)?, part(1)?))
-        });
-        Shape::Map(pairs.collect::<Result<_, _>>()?)
+        let entries = value.entries(usize::MAX)?;
+        let own = |value: Ref<'_, 'a>| self.made(value.to_own());
+        let pairs = entries.iter().map(|(key, item)| (own(key), own(item.unwrap_or(key))));
+        Shape::Map(pairs.collect())
       },
-      Class::Set => Shape::Set(self.all()?),
+      Class::Set => {
+        let entries = value.entries(usize::MAX)?;
+        Shape::Set(entries.iter().map(|(item, _)| self.made(item.to_own())).collect())
+      },
       Class::Number | Class::String | Class::Boolean | Class::BigInt | Class::Symbol => {
         Shape::Boxed(self.call("valueOf")?)
       },

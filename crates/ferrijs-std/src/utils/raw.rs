@@ -193,6 +193,48 @@ pub struct Engine<'c> {
   life: PhantomData<&'c ()>,
 }
 
+/// What was in a `Map` or a `Set` when it was asked for.
+pub struct Entries<'c> {
+  engine: Engine<'c>,
+  values: Vec<qjs::JSValue>,
+  is_map: bool,
+}
+
+impl<'c> Entries<'c> {
+  #[must_use]
+  pub fn len(&self) -> usize {
+    self.values.len() / self.width()
+  }
+
+  #[must_use]
+  pub fn is_empty(&self) -> bool {
+    self.values.is_empty()
+  }
+
+  fn width(&self) -> usize {
+    1 + usize::from(self.is_map)
+  }
+
+  /// Each key with its value, which a `Set` has none of.
+  pub fn iter(&self) -> impl Iterator<Item = (Ref<'_, 'c>, Option<Ref<'_, 'c>>)> {
+    // SAFETY: references that this holds, and lets go of when it is dropped.
+    let of = |value: &qjs::JSValue| unsafe { Ref::from_raw(self.engine, *value) };
+    self
+      .values
+      .chunks_exact(self.width())
+      .map(move |entry| (of(&entry[0]), entry.get(1).map(of)))
+  }
+}
+
+impl Drop for Entries<'_> {
+  fn drop(&mut self) {
+    for value in &self.values {
+      // SAFETY: a reference of this one's own.
+      unsafe { qjs::JS_FreeValue(self.engine.ctx, *value) }
+    }
+  }
+}
+
 impl<'c> Engine<'c> {
   #[must_use]
   pub fn new(ctx: &'c Ctx<'_>) -> Self {
@@ -261,6 +303,12 @@ impl<'c> Engine<'c> {
   #[must_use]
   pub fn number(self, number: f64) -> Own<'c> {
     self.plain(unsafe { qjs::JS_NewNumber(self.ctx, number) })
+  }
+
+  /// An empty `Map`, or a `Set`, of the engine's own class.
+  pub fn collection(self, is_map: bool) -> Result<Own<'c>> {
+    // SAFETY: a live context.
+    self.own(unsafe { qjs::JS_NewCollection(self.ctx, !is_map) })
   }
 
   /// A promise that is settled already.
@@ -732,6 +780,66 @@ impl<'a, 'c> Ref<'a, 'c> {
         None
       }
     }
+  }
+
+  #[must_use]
+  pub fn is_map(self) -> bool {
+    // SAFETY: a live value, only looked at.
+    unsafe { qjs::JS_IsMap(self.value) }
+  }
+
+  /// How many entries a `Map` or a `Set` has: `None` for anything else.
+  #[must_use]
+  pub fn entry_count(self) -> Option<usize> {
+    // SAFETY: a live value, only looked at.
+    usize::try_from(unsafe { qjs::JS_GetCollectionSize(self.value) }).ok()
+  }
+
+  /// The first `most` entries of a `Map` or a `Set`, read past whatever a script made of
+  /// its methods.
+  pub fn entries(self, most: usize) -> Result<Entries<'c>> {
+    let engine = self.engine;
+    let count = self.entry_count().unwrap_or(0).min(most);
+    let mut entries = Entries {
+      engine,
+      values: Vec::new(),
+      is_map: self.is_map(),
+    };
+    let room = count * entries.width();
+    if entries.values.try_reserve_exact(room).is_err() {
+      // SAFETY: a live context.
+      unsafe { qjs::JS_ThrowOutOfMemory(engine.ctx) };
+      return Err(Error::Exception);
+    }
+    // SAFETY: room for as many entries as are asked for, of which the engine tells how many
+    // it wrote.
+    unsafe {
+      let most = u32::try_from(count).unwrap_or(u32::MAX);
+      let written = qjs::JS_GetCollectionEntries(engine.ctx, self.value, most, entries.values.as_mut_ptr());
+      entries.values.set_len(written as usize * entries.width());
+    }
+    Ok(entries)
+  }
+
+  /// What a `Map` has for `key`, or `undefined` for one that a `Set` has.
+  #[must_use]
+  pub fn entry(self, key: Ref<'_, '_>) -> Option<Own<'c>> {
+    let mut value = qjs::JS_UNDEFINED;
+    // SAFETY: live values, and room for the one that is answered.
+    let is_there = unsafe { qjs::JS_FindInCollection(self.engine.ctx, self.value, key.value, &raw mut value) };
+    is_there.then(|| self.engine.plain(value))
+  }
+
+  #[must_use]
+  pub fn has_entry(self, key: Ref<'_, '_>) -> bool {
+    // SAFETY: live values.
+    unsafe { qjs::JS_FindInCollection(self.engine.ctx, self.value, key.value, std::ptr::null_mut()) }
+  }
+
+  /// `map.set(key, value)`, or `set.add(key)`.
+  pub fn insert_entry(self, key: Ref<'_, '_>, value: Ref<'_, '_>) -> Result<()> {
+    // SAFETY: live values, which the engine takes references of its own to.
+    done(unsafe { qjs::JS_AddToCollection(self.engine.ctx, self.value, key.value, value.value) })
   }
 
   /// Say that a rejection of this promise is no news to anyone.

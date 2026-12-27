@@ -6,11 +6,11 @@
 use std::collections::BTreeMap;
 
 use rquickjs::class::Trace;
-use rquickjs::function::Constructor;
 use rquickjs::{Class, Ctx, JsLifetime, Object, Result, Value};
 
 use crate::node::{check, coded};
 use crate::utils::native::{Call, Native, class, getter, methods};
+use crate::utils::raw::Ref;
 
 const SAFE: f64 = 9_007_199_254_740_991.0;
 
@@ -175,8 +175,8 @@ fn big<'js>(ctx: &Ctx<'js>, number: u64) -> Result<Value<'js>> {
 
 fn percentiles<'js>(call: &Call<'_, 'js>, is_big: bool) -> Result<Value<'js>> {
   let ctx = call.ctx();
-  let map: Object<'js> = ctx.globals().get::<_, Constructor<'js>>("Map")?.construct(())?;
-  let set: rquickjs::Function<'js> = map.get("set")?;
+  let engine = call.engine();
+  let map = engine.collection(true)?;
   let found = own(call)?.borrow().percentiles();
   for (percentile, value) in found {
     #[allow(clippy::cast_precision_loss)]
@@ -185,9 +185,11 @@ fn percentiles<'js>(call: &Call<'_, 'js>, is_big: bool) -> Result<Value<'js>> {
     } else {
       call.answer(value as f64)?
     };
-    set.call::<_, ()>((rquickjs::function::This(map.clone()), percentile, value))?;
+    map
+      .by_ref()
+      .insert_entry(engine.number(percentile).by_ref(), Ref::of(&value))?;
   }
-  call.answer(map)
+  Ok(call.give(map))
 }
 
 fn percentile(call: &Call<'_, '_>) -> Result<u64> {

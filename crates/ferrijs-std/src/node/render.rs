@@ -14,6 +14,7 @@ use rquickjs::function::This;
 use rquickjs::{Ctx, Function, JsLifetime, Object, Result, Value, qjs};
 
 use super::inspect::strip_ansi;
+use crate::utils::raw::Ref;
 
 /// How deep a value is followed when a script asks for all of it. Every level
 /// takes native stack, which a script must not be able to run out of.
@@ -962,7 +963,7 @@ impl<'js> Printer<'js> {
       (parts.open, parts.close, parts.shape) = (format!("{start}["), "]", Shape::Array);
       self.elements(&mut parts, object, length, typed, level)?;
     } else if matches!(class, "Map" | "Set") {
-      let size: usize = object.get("size").unwrap_or_default();
+      let size = Ref::of(object.as_value()).entry_count().unwrap_or_default();
       let start = prefix(constructor, tag, class, &format!("({size})"));
       parts.keys = Keys::of(object, hidden, true)?;
       if size == 0 && parts.keys.shown.is_empty() {
@@ -972,7 +973,7 @@ impl<'js> Printer<'js> {
         return Ok(Err(self.style(SPECIAL, named(class))));
       }
       parts.open = format!("{start}{{");
-      parts.entries = self.collection(object, class == "Map", size, level)?;
+      parts.entries = self.collection(object, size, level)?;
     } else {
       parts.keys = Keys::of(object, hidden, class != "String")?;
       let mut whole = None;
@@ -1217,26 +1218,20 @@ impl<'js> Printer<'js> {
     Ok((present != 0).then_some(value))
   }
 
-  fn collection(&mut self, object: &Object<'js>, map: bool, size: usize, level: usize) -> Result<Vec<String>> {
+  fn collection(&mut self, object: &Object<'js>, size: usize, level: usize) -> Result<Vec<String>> {
     self.deepest = level + 1;
-    let entries: Function<'js> =
-      self.primordial(if map { "Map" } else { "Set" }, if map { "entries" } else { "values" })?;
-    let iterator: Object<'js> = entries.call((This(object.clone()),))?;
-    let next: Function<'js> = iterator.get("next")?;
-    let mut printed = Vec::with_capacity(size.min(self.options.max_array));
+    let ctx = self.ctx.clone();
+    let most = size.min(self.options.max_array);
+    let mut printed = Vec::with_capacity(most);
     self.indent += 2;
-    while printed.len() < self.options.max_array && self.written <= LONGEST {
-      let step: Object<'js> = next.call((This(iterator.clone()),))?;
-      if step.get::<_, bool>("done")? {
+    for (key, value) in Ref::of(object.as_value()).entries(most)?.iter() {
+      if self.written > LONGEST {
         break;
       }
-      let entry: Value<'js> = step.get("value")?;
-      printed.push(match entry.as_array().filter(|_| map) {
-        Some(pair) => {
-          let key = self.print(&pair.get(0)?, level + 1)?;
-          format!("{key} => {}", self.print(&pair.get(1)?, level + 1)?)
-        },
-        None => self.print(&entry, level + 1)?,
+      let key = self.print(&key.to_value(&ctx), level + 1)?;
+      printed.push(match value {
+        Some(value) => format!("{key} => {}", self.print(&value.to_value(&ctx), level + 1)?),
+        None => key,
       });
     }
     self.indent -= 2;
@@ -1254,7 +1249,7 @@ impl<'js> Printer<'js> {
     };
     let state = promise.state();
     // Not by `Promise::result`, after which nobody hears that it was refused.
-    let result = match crate::utils::raw::Ref::of(object.as_value()).outcome() {
+    let result = match Ref::of(object.as_value()).outcome() {
       None => return Ok(self.style(SPECIAL, "<pending>")),
       Some(Ok(value) | Err(value)) => value.into_value(&self.ctx),
     };
