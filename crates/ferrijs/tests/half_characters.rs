@@ -59,7 +59,7 @@ async fn base64_takes_what_is_no_string_and_refuses_as_node_does() {
       const answer = (ask) => { try { return ask(); } catch (error) { return `${error.name} ${error.code} ${error.message}`; } };
       return [
         () => btoa(5), () => btoa('\xe9'), () => btoa('\u0436'), () => btoa('\ud800'), () => btoa(),
-        () => atob(null), () => atob(' a G V s '), () => atob('YR==\t'), () => atob('ab='), () => atob('===='),
+        () => atob(null), () => atob(' a G V 5 '), () => atob('YR==\t'), () => atob('ab='), () => atob('===='),
         () => atob('abcde'), () => atob('_-aa'),
       ].map(answer);
     ",
@@ -74,7 +74,7 @@ async fn base64_takes_what_is_no_string_and_refuses_as_node_does() {
       "InvalidCharacterError 5 Invalid character",
       "TypeError ERR_MISSING_ARGS The \"input\" argument must be specified",
       "\u{9e}\u{e9}e",
-      "hel",
+      "hey",
       "a",
       "InvalidCharacterError 5 Invalid character",
       "InvalidCharacterError 5 Invalid character",
