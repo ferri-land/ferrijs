@@ -104,10 +104,3 @@ debug = false
 
 [profile.dev.package."*"]
 opt-level = 1
-
-
-[patch.crates-io]
-ferrijs-engine = { path = "../rquickjs" }
-ferrijs-engine-core = { path = "../rquickjs/core" }
-ferrijs-engine-macro = { path = "../rquickjs/macro" }
-ferrijs-engine-sys = { path = "../rquickjs/sys" }

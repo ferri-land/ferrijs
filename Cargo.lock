@@ -909,6 +909,8 @@ dependencies = [
 [[package]]
 name = "ferrijs-engine"
 version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00f3c2412b8033209c1da16e877b5eb269826eb4c04a5f9c616edef261421ac6"
 dependencies = [
  "either",
  "ferrijs-engine-core",
@@ -918,6 +920,8 @@ dependencies = [
 [[package]]
 name = "ferrijs-engine-core"
 version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d96f4757bfc3d4dd88d1af30989212b862c1dfb09276d9d57c8d88de4d81be68"
 dependencies = [
  "async-lock",
  "bytes",
@@ -931,6 +935,8 @@ dependencies = [
 [[package]]
 name = "ferrijs-engine-macro"
 version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "453bbc6e649d1713f298309f860179bff92d359909a7fef92a8ebb62fe5b84e0"
 dependencies = [
  "convert_case",
  "ferrijs-engine-core",
@@ -944,6 +950,8 @@ dependencies = [
 [[package]]
 name = "ferrijs-engine-sys"
 version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "11768942f81459cb06cc9fd751085946b14f30d914843d9a14f1b9813066654f"
 dependencies = [
  "cc",
 ]
