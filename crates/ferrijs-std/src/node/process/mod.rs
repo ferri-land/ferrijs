@@ -496,9 +496,7 @@ fn build(ctx: &Ctx<'_>, options: &ProcessOptions) -> rquickjs::Result<()> {
     true,
     &[
       ("emitWarning", 4, emit_warning),
-      // The real one can only be read by changing it, for every thread of the
-      // host. This is what nearly every system has.
-      ("umask", 1, |call| call.answer(0o022)),
+      ("umask", 1, |call| call.answer(umask())),
     ],
   )?;
   system::install(&p)?;
@@ -539,6 +537,19 @@ fn build(ctx: &Ctx<'_>, options: &ProcessOptions) -> rquickjs::Result<()> {
     Some(channel) => channel.open(&p),
     None => Ok(()),
   }
+}
+
+/// The system's own call answers with it by changing it, for every thread of the host, so it
+/// is read where that is possible. Elsewhere this is what nearly every system has.
+fn umask() -> u32 {
+  #[cfg(target_os = "linux")]
+  if let Ok(status) = std::fs::read_to_string("/proc/self/status")
+    && let Some(mask) = status.lines().find_map(|line| line.strip_prefix("Umask:"))
+    && let Ok(mask) = u32::from_str_radix(mask.trim(), 8)
+  {
+    return mask;
+  }
+  0o022
 }
 
 /// Whether a script may read what this process does.

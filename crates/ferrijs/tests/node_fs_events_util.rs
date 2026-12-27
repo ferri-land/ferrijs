@@ -70,7 +70,8 @@ async fn failed_calls_carry_the_fields_nodes_do() {
 async fn a_directory_is_made_under_the_umask_and_a_temporary_one_is_private() {
   let out = eval(&format!(
     "{FS} fs.mkdirSync(at('open')); await fs.promises.mkdir(at('later')); const made = fs.mkdtempSync(at('t-'));
-     return [fs.statSync(at('open')).mode & 0o022, fs.statSync(at('later')).mode & 0o022, fs.statSync(made).mode & 0o777,
+     const open = 0o777 & ~process.umask();
+     return [(fs.statSync(at('open')).mode & 0o777) - open, (fs.statSync(at('later')).mode & 0o777) - open, fs.statSync(made).mode & 0o777,
        /t-[A-Za-z0-9]{{6}}$/.test(made)]"
   ))
   .await;

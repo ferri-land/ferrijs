@@ -207,7 +207,9 @@ pub fn get_cpus(ctx: Ctx<'_>) -> Result<Vec<Object<'_>>> {
 
   for (index, cpu) in system.cpus().iter().enumerate() {
     let obj = Object::new(ctx.clone())?;
-    obj.set("model", cpu.brand())?;
+    // As libuv, where the system does not say.
+    let model = Some(cpu.brand()).filter(|brand| !brand.is_empty());
+    obj.set("model", model.unwrap_or("unknown"))?;
     obj.set("speed", cpu.frequency())?;
 
     let t = times.get(index).copied().unwrap_or_default();
