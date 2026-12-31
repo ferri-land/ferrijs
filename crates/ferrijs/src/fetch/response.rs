@@ -137,6 +137,7 @@ impl<'js> FetchResponseJs<'js> {
     }
   }
 
+  #[cfg(feature = "fetch")]
   /// What `fetch` answers with, whose body is still on its connection.
   pub(super) fn answered(answer: ferrijs_fetch::Response) -> Self {
     // These may have a body only by mistake, and a script sees none.

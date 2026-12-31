@@ -228,6 +228,10 @@ impl ModuleDef for FsModule {
 /// would make those comparisons false and give a caller who patched a
 /// method a copy nobody else sees.
 pub fn fs_object<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
+  // As in `node::stream`: `process.loadEnvFile` names this.
+  if cfg!(not(feature = "node")) {
+    return Err(crate::node::unavailable(ctx, "node:fs"));
+  }
   cached(ctx, false)
 }
 

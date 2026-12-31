@@ -6,16 +6,17 @@ use ferrijs_fetch::{Credentials, RedirectMode};
 use ferrijs_std::web::websocket::{Answer, Answering, Connection, Dial};
 use rquickjs::{Ctx, Result};
 
+use super::client::{fetch_failure, guard};
 use super::{FetchBackend, FetchRequest};
 
 pub(super) struct Through(pub Arc<dyn FetchBackend>);
 
 impl Dial for Through {
   fn dial(&self, ctx: &Ctx<'_>, url: &url::Url, headers: Vec<(String, String)>) -> Result<Answering> {
-    let net_guard = super::guard(ctx, &*self.0);
-    if let Some(guard) = &net_guard {
+    let net_guard = guard(ctx, &*self.0);
+    if let Some(net_guard) = &net_guard {
       // Known at once, so the constructor throws it. The backend asks again.
-      ferrijs_fetch::check_url(url, guard).map_err(|error| super::fetch_failure(ctx, error.into()))?;
+      ferrijs_fetch::check_url(url, net_guard).map_err(|error| fetch_failure(ctx, error.into()))?;
     }
     let request = FetchRequest {
       url: url.to_string(),

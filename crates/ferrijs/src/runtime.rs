@@ -507,11 +507,15 @@ impl Builder {
   }
 
   /// No `fetch` global at all: for a realm that must have no network
-  /// entry point whatever its grants say.
-  #[cfg(feature = "fetch")]
+  /// entry point whatever its grants say. A build without the `fetch`
+  /// feature has none anyway.
   #[must_use]
+  #[cfg_attr(not(feature = "fetch"), allow(unused_mut))] // Set only where there is one.
   pub fn without_fetch(mut self) -> Self {
-    self.fetch = FetchChoice::Disabled;
+    #[cfg(feature = "fetch")]
+    {
+      self.fetch = FetchChoice::Disabled;
+    }
     self
   }
 
@@ -1132,6 +1136,7 @@ impl Runtime {
         }
       },
     };
+    #[cfg(feature = "node")]
     let fs_global = config.fs_global;
     let timers = config.timers;
     let install_process = config.install_process;
@@ -1219,6 +1224,7 @@ impl Runtime {
         }
         .map_err(|e| fail("process", e))?;
       }
+      #[cfg(feature = "node")]
       if fs_global {
         ferrijs_std::fs::init(&ctx).map_err(|e| fail("fs", e))?;
       }

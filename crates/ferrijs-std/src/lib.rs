@@ -30,6 +30,8 @@
   clippy::unused_async_trait_impl,
   clippy::unused_self
 )]
+// A module of Node's has helpers that nothing calls once the table of modules is without it.
+#![cfg_attr(not(feature = "node"), allow(dead_code, unused_imports))]
 // `#[rquickjs::class]` names the class without its lifetime.
 #![allow(elided_lifetimes_in_paths)]
 // Bytes cross into and out of memory QuickJS owns; each block says why it may.

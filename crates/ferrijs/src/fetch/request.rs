@@ -261,6 +261,7 @@ impl<'js> FetchRequestJs<'js> {
         // The stream is the new one's, and what the old one shows of it is that it
         // was read.
         Taken::Stream(stream) => Body::of_stream(stream),
+        #[cfg(feature = "fetch")]
         Taken::Net(net) => Body::of_net(net),
       };
     }
@@ -293,10 +294,12 @@ impl<'js> FetchRequestJs<'js> {
     }
   }
 
+  #[cfg(feature = "fetch")]
   pub(super) fn redirect(&self) -> &'static str {
     self.options.redirect
   }
 
+  #[cfg(feature = "fetch")]
   pub(super) fn credentials(&self) -> &'static str {
     self.options.credentials
   }

@@ -69,6 +69,11 @@ pub(crate) fn is_loaded(ctx: &Ctx<'_>) -> bool {
 
 /// `require('stream')`: the `Stream` constructor, as in Node.
 pub(crate) fn stream_namespace<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
+  // Named by what only looks at a stream, such as `process.stdin`, which would keep
+  // the whole of the module in a program that serves none.
+  if cfg!(not(feature = "node")) {
+    return Err(super::unavailable(ctx, "node:stream"));
+  }
   Ok(instance(ctx)?.0)
 }
 

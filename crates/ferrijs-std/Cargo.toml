@@ -11,7 +11,12 @@ repository.workspace = true
 workspace = true
 
 [features]
-default = ["brotli", "crypto", "net", "tls", "urlpattern", "watch", "zstd"]
+default = ["brotli", "crypto", "net", "node", "tls", "urlpattern", "watch", "zstd"]
+# The Node modules: `node:fs`, `node:stream`, `node:child_process` and the rest, and
+# the streams and signals of `process`. A realm that serves none of them links them all
+# the same, since they are found by name while it runs; without this a program has the
+# web's globals and a plain `process`, and none of their code.
+node = []
 # `node:crypto` and the WebCrypto globals. Without it neither exists.
 crypto = [
   "dep:aws-lc-rs",
@@ -21,13 +26,13 @@ crypto = [
 brotli = ["dep:brotli"]
 zstd = ["dep:zstd"]
 # `node:net`, `node:http` and `node:dns`, under the `net` grant.
-net = ["dep:socket2"]
+net = ["node", "dep:socket2"]
 # `node:tls` and `node:https`, on the TLS stack `fetch` uses.
 tls = ["net", "dep:aws-lc-rs", "dep:rustls", "dep:rustls-platform-verifier", "dep:tokio-rustls"]
 # The `URLPattern` global.
 urlpattern = ["dep:urlpattern"]
 # `fs.watch`. Without it that function says it is unavailable.
-watch = ["dep:notify"]
+watch = ["node", "dep:notify"]
 
 [dependencies]
 rustc-hash = { workspace = true }

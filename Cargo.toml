@@ -37,7 +37,7 @@ dbg_macro = "warn"
 ferrijs = { path = "crates/ferrijs", version = "0.15.0" }
 ferrijs-macros = { path = "crates/ferrijs-macros", version = "0.15.0" }
 ferrijs-std = { path = "crates/ferrijs-std", version = "0.15.0", default-features = false }
-ferrijs-fetch = { path = "crates/ferrijs-fetch", version = "0.15.0" }
+ferrijs-fetch = { path = "crates/ferrijs-fetch", version = "0.15.0", default-features = false }
 ferrijs-permissions = { path = "crates/ferrijs-permissions", version = "0.15.0" }
 ferrijs-bundle = { path = "crates/ferrijs-bundle", version = "0.15.0" }
 ferrijs-serde = { path = "crates/ferrijs-serde", version = "0.15.0" }

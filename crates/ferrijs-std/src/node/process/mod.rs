@@ -502,6 +502,7 @@ fn build(ctx: &Ctx<'_>, options: &ProcessOptions) -> rquickjs::Result<()> {
   system::install(&p)?;
   capture::install(&p)?;
   // Made when it is first read, since that takes `node:stream`.
+  #[cfg(feature = "node")]
   getter(&p, true, "stdin", |call| {
     let stdin = if call.ctx().userdata::<OwnInput>().is_some() {
       own_input(call.ctx())?
@@ -533,10 +534,11 @@ fn build(ctx: &Ctx<'_>, options: &ProcessOptions) -> rquickjs::Result<()> {
     signals::install(ctx, &p)?;
   }
   g.set("process", p.clone())?;
-  match &options.channel {
-    Some(channel) => channel.open(&p),
-    None => Ok(()),
+  #[cfg(feature = "node")]
+  if let Some(channel) = &options.channel {
+    channel.open(&p)?;
   }
+  Ok(())
 }
 
 /// The system's own call answers with it by changing it, for every thread of the host, so it

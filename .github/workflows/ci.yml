@@ -125,8 +125,8 @@ jobs:
       - run: cargo test --doc --workspace --all-features
 
   # ---------------------------------------------------------------------------
-  # A feature a host turns off must still compile without it: `fetch` is
-  # optional because ferrimock builds the realm `without_fetch`.
+  # A feature a host turns off must still compile without it, and the realm
+  # work: ferrimock serves no Node module and no `fetch`.
   # ---------------------------------------------------------------------------
   features:
     name: Feature combinations
@@ -147,6 +147,7 @@ jobs:
       - run: cargo hack check -p ferrijs --each-feature --no-dev-deps --exclude-features js-dump-leaks
       - run: cargo hack check -p ferrijs-std --each-feature --no-dev-deps
       - run: cargo hack check -p ferrijs-permissions --each-feature --no-dev-deps
+      - run: cargo test -p ferrijs --no-default-features --features fetch-classes --test without_node --test fetch_classes
       # A host may bring its own TLS library, or want no client at all.
       - run: cargo hack check -p ferrijs-fetch --each-feature --no-dev-deps
 

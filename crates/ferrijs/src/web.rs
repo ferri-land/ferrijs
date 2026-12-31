@@ -154,11 +154,14 @@ impl<'js> Response<'js> {
     Self::of_parts(ctx, parts).map(Some)
   }
 
+  // A connection is made a stream of, which needs the context and can fail.
+  #[cfg_attr(not(feature = "fetch"), allow(unused_variables, clippy::unnecessary_wraps))]
   fn of_parts(ctx: &Ctx<'js>, (status, status_text, headers, body): Parts<'js>) -> Result<Self> {
     let content = match body {
       None => None,
       Some(Taken::Bytes(bytes)) => Some(Content::Bytes(bytes)),
       Some(Taken::Stream(stream)) => Some(Content::Stream(stream)),
+      #[cfg(feature = "fetch")]
       Some(Taken::Net(net)) => Some(Content::Stream(crate::fetch::streams::from_net(ctx, net)?)),
     };
     Ok(Self {

@@ -12,12 +12,15 @@ use ferrijs_std::stream_web::ReadableStream;
 use ferrijs_std::utils::native::caught;
 use ferrijs_std::utils::raw::{Engine, Ref};
 use ferrijs_std::web::form_data::FormDataJs;
+#[cfg(feature = "fetch")]
 use futures_util::StreamExt as _;
 use rquickjs::class::{Trace, Tracer};
 use rquickjs::promise::Promised;
 use rquickjs::{Class, Ctx, Exception, IntoJs, Object, Result, Value};
 
-use super::streams::{self, NetBody};
+use super::streams;
+#[cfg(feature = "fetch")]
+use super::streams::NetBody;
 
 /// The most that is kept of a body in one piece. The engine's memory limit does not
 /// see it, so without this a script that reads an endless answer takes the host's
@@ -35,6 +38,7 @@ pub(crate) struct Body<'js> {
   /// is read, so that it need not be read back from there.
   bytes: Option<Bytes>,
   /// The connection it is still on.
+  #[cfg(feature = "fetch")]
   net: Option<NetBody>,
   /// What `body` answered with, or what the script passed.
   stream: Option<ReadableStream<'js>>,
@@ -47,6 +51,7 @@ super::members::lives!(Body);
 pub(crate) enum Taken<'js> {
   Bytes(Bytes),
   Stream(ReadableStream<'js>),
+  #[cfg(feature = "fetch")]
   Net(NetBody),
 }
 
@@ -71,6 +76,7 @@ impl<'js> Body<'js> {
     }
   }
 
+  #[cfg(feature = "fetch")]
   pub fn of_net(net: NetBody) -> Self {
     Self {
       net: Some(net),
@@ -79,7 +85,11 @@ impl<'js> Body<'js> {
   }
 
   pub fn is_null(&self) -> bool {
-    !self.used && self.bytes.is_none() && self.net.is_none() && self.stream.is_none()
+    #[cfg(feature = "fetch")]
+    if self.net.is_some() {
+      return false;
+    }
+    !self.used && self.bytes.is_none() && self.stream.is_none()
   }
 
   /// `bodyUsed`.
@@ -107,10 +117,13 @@ impl<'js> Body<'js> {
       }
       return Ok(Taken::Bytes(bytes));
     }
-    Ok(match (self.net.take(), &self.stream) {
-      (Some(net), _) => Taken::Net(net),
-      (None, Some(stream)) => Taken::Stream(stream.clone()),
-      (None, None) => Taken::Bytes(Bytes::new()),
+    #[cfg(feature = "fetch")]
+    if let Some(net) = self.net.take() {
+      return Ok(Taken::Net(net));
+    }
+    Ok(match &self.stream {
+      Some(stream) => Taken::Stream(stream.clone()),
+      None => Taken::Bytes(Bytes::new()),
     })
   }
 
@@ -128,19 +141,23 @@ impl<'js> Body<'js> {
       return Ok(None);
     }
     if self.stream.is_none() {
-      let stream = match (&self.bytes, self.net.take()) {
-        (_, Some(net)) => streams::from_net(ctx, net)?,
-        (Some(bytes), None) => streams::from_bytes(ctx, bytes.clone())?,
-        (None, None) => {
-          // Somebody read it, and has the only lock there is.
-          let stream = streams::from_bytes(ctx, Bytes::new())?;
-          stream.reader()?;
-          stream
-        },
-      };
-      self.stream = Some(stream);
+      self.stream = Some(self.made_stream(ctx)?);
     }
     Ok(self.stream.clone())
+  }
+
+  fn made_stream(&mut self, ctx: &Ctx<'js>) -> Result<ReadableStream<'js>> {
+    #[cfg(feature = "fetch")]
+    if let Some(net) = self.net.take() {
+      return streams::from_net(ctx, net);
+    }
+    if let Some(bytes) = &self.bytes {
+      return streams::from_bytes(ctx, bytes.clone());
+    }
+    // Somebody read it, and has the only lock there is.
+    let stream = streams::from_bytes(ctx, Bytes::new())?;
+    stream.reader()?;
+    Ok(stream)
   }
 
   /// The same body for another message, with neither read for the other.
@@ -201,6 +218,7 @@ pub(super) fn read<'js>(
       match taken {
         Taken::Bytes(bytes) => Ok(bytes),
         Taken::Stream(stream) => stream.read_to_end(MAX_BODY_BYTES).await.map(Bytes::from),
+        #[cfg(feature = "fetch")]
         Taken::Net(net) => drain(&ctx, &net).await,
       }
     };
@@ -212,6 +230,7 @@ pub(super) fn read<'js>(
   Promised::from(whole).into_js(ctx)
 }
 
+#[cfg(feature = "fetch")]
 async fn drain(ctx: &Ctx<'_>, net: &NetBody) -> Result<Bytes> {
   // Taken, not borrowed: the connection is freed however this ends, a timeout included.
   let Some(mut body) = net.lock().await.take() else {

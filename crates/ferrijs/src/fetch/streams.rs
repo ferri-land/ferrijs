@@ -7,21 +7,32 @@
 //!   consumer's read rate is the backpressure.
 
 use std::cell::Cell;
+#[cfg(feature = "fetch")]
 use std::sync::Arc;
 
 use bytes::Bytes;
+#[cfg(feature = "fetch")]
 use ferrijs_fetch::ByteStream;
+#[cfg(feature = "fetch")]
 use ferrijs_std::context::CtxExtension;
-use ferrijs_std::stream_web::{Feed, Pulled, ReadableStream, Source, chunk_bytes};
+#[cfg(feature = "fetch")]
+use ferrijs_std::stream_web::chunk_bytes;
+use ferrijs_std::stream_web::{Feed, Pulled, ReadableStream, Source};
+#[cfg(feature = "fetch")]
 use futures_util::StreamExt as _;
-use rquickjs::{CatchResultExt as _, Ctx};
+#[cfg(feature = "fetch")]
+use rquickjs::CatchResultExt as _;
+use rquickjs::Ctx;
+#[cfg(feature = "fetch")]
 use tokio::sync::Mutex as AsyncMutex;
 
+#[cfg(feature = "fetch")]
 /// The live response behind a `fetch` body. `None` once the socket has
 /// been drained or released, so both the stream and `text()`/`json()`
 /// see the same "already consumed" state.
 pub type NetBody = Arc<AsyncMutex<Option<ByteStream>>>;
 
+#[cfg(feature = "fetch")]
 /// Wall-clock bound on a single `from_net` pull. Mirrors
 /// `fetch.rs::FETCH_BODY_DRAIN_TIMEOUT` for the buffered `text()` /
 /// `json()` paths: the per-script interrupt handler cannot fire while a
@@ -45,6 +56,7 @@ pub fn from_bytes<'js>(ctx: &Ctx<'js>, bytes: Bytes) -> rquickjs::Result<Readabl
   ReadableStream::new(ctx, Payload(Cell::new(bytes)), true)
 }
 
+#[cfg(feature = "fetch")]
 /// Hand a JS `ReadableStream` to the HTTP engine as a request body.
 ///
 /// The stream is owned by the QuickJS VM and only its own thread may
@@ -90,6 +102,7 @@ pub fn to_byte_stream<'js>(ctx: &Ctx<'js>, stream: &ReadableStream<'js>) -> rqui
   Ok(ferrijs_fetch::channel_stream(rx))
 }
 
+#[cfg(feature = "fetch")]
 /// A `ReadableStream` that pulls chunks off a live response.
 ///
 /// `cancel()` releases the socket so a partially-read body does not pin
@@ -98,8 +111,10 @@ pub fn from_net<'js>(ctx: &Ctx<'js>, net: NetBody) -> rquickjs::Result<ReadableS
   ReadableStream::new(ctx, Net(net), true)
 }
 
+#[cfg(feature = "fetch")]
 struct Net(NetBody);
 
+#[cfg(feature = "fetch")]
 impl Source for Net {
   fn pull<'js>(&self, ctx: &Ctx<'js>, feed: &Feed<'js>) -> rquickjs::Result<Pulled> {
     let net = Arc::clone(&self.0);

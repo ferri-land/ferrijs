@@ -83,22 +83,30 @@ build. Naming the root (`.modules(ModulePolicy::new(root))`) skips that.
 
 `default-features = false` builds a realm without the parts below, and each
 is absent from it rather than present and refusing. The sizes are of a stripped
-program built with LTO on macOS (arm64), each feature on its own over the 7.9 MB
+program built with LTO on macOS (arm64), each feature on its own over the 6.4 MB
 of a realm without any. Together they share much, the TLS stack above all: with
-all the default ones it is 17.0 MB.
+all the default ones it is 19.5 MB.
 
 | Feature | Adds | Size |
 | --- | --- | ---: |
-| `fetch` | `fetch`, `Headers`, `Request`, `Response`, `WebSocket` | 4.0 MB |
-| `tls` | `node:tls` and `node:https`, with `net` | 3.9 MB |
-| `crypto` | `node:crypto`, `crypto`, `CryptoKey`, `SubtleCrypto` | 2.5 MB |
+| `node` | `node:fs`, `node:stream`, `node:child_process` and the other modules, and `process.stdin` | 3.8 MB |
+| `net` | `node:net`, `node:http` and `node:dns`, under the `net` grant, with `node` | 5.0 MB |
+| `tls` | `node:tls` and `node:https`, with `net` | 7.9 MB |
+| `watch` | `fs.watch`, with `node` | 3.9 MB |
+| `fetch` | `fetch` and `WebSocket`, with `fetch-classes` | 4.1 MB |
+| `fetch-classes` | `Headers`, `Request`, `Response` and `ferrijs::web` | what is used of it |
+| `crypto` | `crypto`, `CryptoKey`, `SubtleCrypto`, and `node:crypto` with `node` | 2.6 MB |
 | `urlpattern` | `URLPattern` | 1.3 MB |
 | `brotli` | that codec in `node:zlib`; gzip and deflate are always there | 1.1 MB |
-| `net` | `node:net`, `node:http` and `node:dns`, under the `net` grant | 1.0 MB |
 | `zstd` | that codec in `node:zlib` | 0.5 MB |
 | `napi` | native addons, still under the `ffi` grant | 0.2 MB |
-| `watch` | `fs.watch` | 0.1 MB |
 | `intl` | `Intl`, with the locale data in the binary; not on by default | |
+
+What a realm is refused while it runs is in the program all the same:
+`ModulePolicy::no_builtins` and `without_fetch` make nothing smaller. A host whose
+realms never serve a Node module or send a request leaves `node` and `fetch` out.
+One whose scripts answer requests takes `fetch-classes` and puts the classes on
+`globalThis` with `ferrijs::web::define_classes`.
 
 ## An extension
 

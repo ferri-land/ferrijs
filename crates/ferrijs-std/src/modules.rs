@@ -395,15 +395,27 @@ fn declare_fn<D: ModuleDef>() -> DeclareFn {
 /// Every module this crate serves. A host registers all of them or none:
 /// the ES loader, the `require` table and the bundler's external list all
 /// read this one place.
+///
+/// The table is what keeps a module in a program. Everything in it can be asked
+/// for by name while the program runs, so the linker drops none of it, whatever a
+/// realm's policy withholds; without the `node` feature it drops them all.
 #[must_use]
 pub fn modules() -> Vec<NodeModule> {
-  #[cfg_attr(not(feature = "crypto"), allow(unused_mut))] // The only push is behind the feature.
+  let lowered = NodeModule {
+    specifiers: &[crate::lowered::SPECIFIER],
+    declare: declare_fn::<crate::lowered::LoweredModule>(),
+    namespace: crate::lowered::namespace,
+  };
+  #[cfg_attr(not(feature = "node"), allow(unused_mut))] // They are added behind the feature.
+  let mut modules = vec![lowered];
+  #[cfg(feature = "node")]
+  modules.extend(node_modules());
+  modules
+}
+
+#[cfg(feature = "node")]
+fn node_modules() -> Vec<NodeModule> {
   let mut modules = vec![
-    NodeModule {
-      specifiers: &[crate::lowered::SPECIFIER],
-      declare: declare_fn::<crate::lowered::LoweredModule>(),
-      namespace: crate::lowered::namespace,
-    },
     NodeModule {
       specifiers: &["path", "node:path"],
       declare: declare_fn::<PathModule>(),

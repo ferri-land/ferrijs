@@ -1,5 +1,14 @@
 # Upgrading
 
+## 0.15 to 0.16
+
+- **The Node modules are a feature, `node`**, which is on by default, and `net`, `tls` and
+  `watch` bring it along. With `default-features = false`, name it if your scripts import
+  `node:fs` or any other. Without it there is no module of Node's, no `ferrijs::node` and
+  no `process.stdin`, and the program is 3.8 MB smaller.
+- **`fetch-classes` has `Headers`, `Request` and `Response` without the HTTP client.** A
+  host that had `fetch` for those alone, and called `without_fetch`, can take it instead.
+
 ## 0.14 to 0.15
 
 ferrijs brings an engine of its own, `ferrijs-engine`, in place of `rquickjs`. A host that

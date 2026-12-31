@@ -49,13 +49,14 @@ mod console_class;
 pub mod console_fmt;
 pub mod error;
 pub mod extension;
-#[cfg(feature = "fetch")]
+#[cfg(feature = "fetch-classes")]
 pub mod fetch;
 mod from_json;
 pub mod host;
 pub mod js;
 pub mod limits;
 pub mod modules;
+#[cfg(feature = "node")]
 pub mod node;
 mod params;
 pub mod pool;
@@ -73,7 +74,7 @@ pub mod uncaught;
 pub mod value;
 pub mod vm;
 mod watchdog;
-#[cfg(feature = "fetch")]
+#[cfg(feature = "fetch-classes")]
 pub mod web;
 pub mod worker;
 

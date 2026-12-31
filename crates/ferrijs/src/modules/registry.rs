@@ -246,6 +246,7 @@ impl ModuleRegistry {
     for module in ferrijs_std::modules::modules() {
       registry.modules.push(module.into());
     }
+    #[cfg(feature = "node")]
     registry.modules.push(super::require::node_module_entry());
     registry.reserved_prefixes.push("node:".to_string());
     registry.reindex();
