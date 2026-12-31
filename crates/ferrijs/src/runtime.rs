@@ -186,6 +186,9 @@ pub struct Config {
   /// for this realm. Actual loading is still gated by the realm's `ffi` grant.
   #[cfg(feature = "napi")]
   pub napi: bool,
+  /// Whether scripts have `WebAssembly`.
+  #[cfg(feature = "webassembly")]
+  pub webassembly: bool,
   pub extensions: Vec<Arc<dyn Extension>>,
   /// Hears an uncaught exception that no run was there to fail. See
   /// [`crate::uncaught`].
@@ -273,6 +276,8 @@ impl Default for Builder {
         intl: Some(ferrijs_intl::IntlOptions::default()),
         #[cfg(feature = "napi")]
         napi: true,
+        #[cfg(feature = "webassembly")]
+        webassembly: true,
         extensions: Vec::new(),
         on_uncaught: None,
         fail_on_unhandled_rejection: false,
@@ -443,6 +448,10 @@ impl Builder {
     {
       self.config.napi = false;
     }
+    #[cfg(feature = "webassembly")]
+    {
+      self.config.webassembly = false;
+    }
     self
   }
 
@@ -450,7 +459,7 @@ impl Builder {
   /// host's extensions add, and nothing more.
   ///
   /// Nothing is granted, no module of the standard library and no file is served, and
-  /// there is no `process`, `require`, `fetch`, `WebSocket` or native addon. `eval` and
+  /// there is no `process`, `require`, `fetch`, `WebSocket`, `WebAssembly` or native addon. `eval` and
   /// its like are refused, what the language has is frozen, and clocks move in whole
   /// milliseconds. What a call after this one sets, holds.
   ///
@@ -473,6 +482,10 @@ impl Builder {
     #[cfg(feature = "napi")]
     {
       self.config.napi = false;
+    }
+    #[cfg(feature = "webassembly")]
+    {
+      self.config.webassembly = false;
     }
     self
   }
@@ -534,6 +547,14 @@ impl Builder {
   #[must_use]
   pub fn without_intl(mut self) -> Self {
     self.config.intl = None;
+    self
+  }
+
+  /// No `WebAssembly` in the realm.
+  #[cfg(feature = "webassembly")]
+  #[must_use]
+  pub fn without_webassembly(mut self) -> Self {
+    self.config.webassembly = false;
     self
   }
 
@@ -1147,6 +1168,8 @@ impl Runtime {
     let fetch_backend = config.fetch.clone();
     #[cfg(feature = "intl")]
     let intl = config.intl.clone();
+    #[cfg(feature = "webassembly")]
+    let webassembly = config.webassembly;
     let realm = config.realm.clone();
     let extensions = config.extensions.clone();
     let uncaught = Arc::new(crate::uncaught::Watch::new(Arc::clone(&timeout)));
@@ -1251,6 +1274,16 @@ impl Runtime {
       #[cfg(feature = "intl")]
       if let Some(options) = &intl {
         ferrijs_intl::install(&ctx, options).map_err(|e| fail("Intl", e))?;
+      }
+      #[cfg(feature = "webassembly")]
+      if webassembly {
+        let install = |ctx: &Ctx<'_>| {
+          // SAFETY: a live context, which gets its globals here for the first time.
+          #[allow(unsafe_code)]
+          let failed = unsafe { rquickjs::qjs::JS_AddIntrinsicWebAssembly(ctx.as_raw().as_ptr()) } != 0;
+          if failed { Err(rquickjs::Error::Exception) } else { Ok(()) }
+        };
+        ferrijs_std::lazy::define_platform(&ctx, &["WebAssembly"], install).map_err(|e| fail("WebAssembly", e))?;
       }
       // A console from the start, so an extension's top-level
       // `console.log` has somewhere to go; each run retargets it at its

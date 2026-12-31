@@ -1,5 +1,9 @@
 //! Node-API (N-API v1–v10) host engine over `QuickJS` for `ferrijs`.
 //!
+//! The engine has the functions of `js_native_api.h` itself. Here is what
+//! `node_api.h` adds, which takes a loop, threads and Node's `Buffer`, and the
+//! loader of addons.
+//!
 //! Exports the full Node-API v1–v10 C ABI (`napi_*` / `node_api_*`) so
 //! compiled `.node` addons — including addons built with `napi-rs` v2 and v3
 //! as well as C/C++ Node-API addons — load and run directly inside a `ferrijs`
@@ -23,14 +27,10 @@
 
 pub mod async_work;
 pub mod buffer;
+pub mod callback;
 pub mod env;
-pub mod error;
-pub mod function;
 pub mod loader;
-pub mod object;
 pub mod sys;
-pub mod value;
-pub mod wrap;
 
 pub use env::{keeps_busy, take_env_created, teardown_env};
 pub use loader::{declare_addon_module, dlopen, ensure_symbols_exported, load_addon, load_addon_value};

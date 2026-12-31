@@ -1,4 +1,4 @@
-//! Node-API Promises, AsyncWork, ThreadsafeFunction, cleanup hooks, instance data, and runtime metadata.
+//! AsyncWork, ThreadsafeFunction, cleanup hooks, and what an addon can ask of its host.
 
 #![allow(unsafe_code)]
 
@@ -12,103 +12,16 @@ use rquickjs::{Ctx, qjs};
 use tokio::sync::mpsc;
 
 use crate::env::{
-  AsyncCleanupHandle, AsyncCleanupHook, CleanupHook, FinalizerEntry, NapiEnv, NapiEnvBox, NapiLoopEvent, check_arg,
-  check_env, js_is_exception, js_undefined, preamble, read_val, report_pending_exception, with_handle_scope,
+  AsyncCleanupHandle, AsyncCleanupHook, CleanupHook, NapiEnv, NapiEnvBox, NapiLoopEvent, check_arg, check_env,
+  js_is_exception, js_undefined, read_val, report_pending_exception, with_handle_scope,
 };
 use crate::sys::{
-  NAPI_VERSION, Status, ThreadsafeFunctionCallMode, ThreadsafeFunctionReleaseMode, napi_async_cleanup_hook,
+  Status, ThreadsafeFunctionCallMode, ThreadsafeFunctionReleaseMode, napi_async_cleanup_hook,
   napi_async_cleanup_hook_handle, napi_async_complete_callback, napi_async_execute_callback, napi_async_work,
-  napi_cleanup_hook, napi_deferred, napi_env, napi_finalize, napi_node_version, napi_status, napi_threadsafe_function,
+  napi_cleanup_hook, napi_env, napi_finalize, napi_node_version, napi_status, napi_threadsafe_function,
   napi_threadsafe_function_call_js, napi_threadsafe_function_call_mode, napi_threadsafe_function_release_mode,
   napi_value, uv_loop_s, uv_run_mode,
 };
-
-// --- Promises ---
-
-struct NapiDeferred {
-  resolve: qjs::JSValue,
-  reject: qjs::JSValue,
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_create_promise(
-  env: napi_env,
-  deferred: *mut napi_deferred,
-  promise: *mut napi_value,
-) -> napi_status {
-  let env = preamble!(env);
-  check_arg!(env, deferred);
-  check_arg!(env, promise);
-  let mut resolving = [js_undefined(); 2];
-  let p = unsafe { qjs::JS_NewPromiseCapability(env.ctx, resolving.as_mut_ptr()) };
-  if js_is_exception(p) {
-    return env.set_last_error(Status::napi_pending_exception);
-  }
-  let def = Box::into_raw(Box::new(NapiDeferred {
-    resolve: resolving[0],
-    reject: resolving[1],
-  }));
-  unsafe {
-    *deferred = def.cast();
-    *promise = env.push_value(p);
-  }
-  Status::napi_ok
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_resolve_deferred(
-  env: napi_env,
-  deferred: napi_deferred,
-  resolution: napi_value,
-) -> napi_status {
-  let env = check_env!(env);
-  check_arg!(env, deferred);
-  let val = read_val!(env, resolution);
-  let def = unsafe { Box::from_raw(deferred.cast::<NapiDeferred>()) };
-  let mut args = [val];
-  let r = unsafe { qjs::JS_Call(env.ctx, def.resolve, js_undefined(), 1, args.as_mut_ptr()) };
-  unsafe {
-    qjs::JS_FreeValue(env.ctx, def.resolve);
-    qjs::JS_FreeValue(env.ctx, def.reject);
-  }
-  if js_is_exception(r) {
-    return env.set_last_error(Status::napi_pending_exception);
-  }
-  unsafe { qjs::JS_FreeValue(env.ctx, r) };
-  Status::napi_ok
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_reject_deferred(
-  env: napi_env,
-  deferred: napi_deferred,
-  rejection: napi_value,
-) -> napi_status {
-  let env = check_env!(env);
-  check_arg!(env, deferred);
-  let val = read_val!(env, rejection);
-  let def = unsafe { Box::from_raw(deferred.cast::<NapiDeferred>()) };
-  let mut args = [val];
-  let r = unsafe { qjs::JS_Call(env.ctx, def.reject, js_undefined(), 1, args.as_mut_ptr()) };
-  unsafe {
-    qjs::JS_FreeValue(env.ctx, def.resolve);
-    qjs::JS_FreeValue(env.ctx, def.reject);
-  }
-  if js_is_exception(r) {
-    return env.set_last_error(Status::napi_pending_exception);
-  }
-  unsafe { qjs::JS_FreeValue(env.ctx, r) };
-  Status::napi_ok
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_is_promise(env: napi_env, value: napi_value, is_promise: *mut bool) -> napi_status {
-  let env = check_env!(env);
-  check_arg!(env, is_promise);
-  let val = read_val!(env, value);
-  unsafe { *is_promise = qjs::JS_IsPromise(val) };
-  Status::napi_ok
-}
 
 // --- AsyncWork ---
 
@@ -415,7 +328,7 @@ impl NapiTsfn {
       }
 
       if should_finalize {
-        unsafe { self.run_finalize(env, Some(ctx)) };
+        unsafe { self.run_finalize(env, Some(ctx), true) };
         return;
       }
 
@@ -467,12 +380,12 @@ impl NapiTsfn {
     }
   }
 
-  unsafe fn run_finalize(&self, env: &mut NapiEnv, ctx: Option<&Ctx<'_>>) {
+  unsafe fn run_finalize(&self, env: &mut NapiEnv, ctx: Option<&Ctx<'_>>, has_context: bool) {
     let func = self.func.lock().unwrap_or_else(PoisonError::into_inner).take();
     if let Some(func) = func {
       unsafe { qjs::JS_FreeValueRT(env.rt, func) };
     }
-    if let Some(finalize) = self.finalize_cb {
+    if has_context && let Some(finalize) = self.finalize_cb {
       unsafe {
         with_handle_scope(env, |env| finalize(env.as_napi_env(), self.finalize_data, self.context));
         if let Some(ctx) = ctx {
@@ -485,7 +398,7 @@ impl NapiTsfn {
 
   /// Close the function under every thread still using it. Their next call
   /// is told so; what they had queued is handed back with no environment.
-  pub(crate) unsafe fn teardown_on_env_exit(&self, env: &mut NapiEnv) {
+  pub(crate) unsafe fn teardown_on_env_exit(&self, env: &mut NapiEnv, has_context: bool) {
     let (remaining, finalize) = {
       let mut st = self.lock();
       st.closing = true;
@@ -500,7 +413,7 @@ impl NapiTsfn {
       }
     }
     if finalize {
-      unsafe { self.run_finalize(env, None) };
+      unsafe { self.run_finalize(env, None, has_context) };
     }
   }
 }
@@ -672,7 +585,7 @@ pub unsafe extern "C" fn napi_unref_threadsafe_function(env: napi_env, func: nap
   Status::napi_ok
 }
 
-// --- Cleanup Hooks, Instance Data, Runtime Version, External Memory ---
+// --- Cleanup hooks, and what the host is ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_add_env_cleanup_hook(
@@ -750,55 +663,6 @@ pub unsafe extern "C" fn napi_remove_async_cleanup_hook(remove_handle: napi_asyn
       }
     }
   }
-  Status::napi_ok
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_set_instance_data(
-  env: napi_env,
-  data: *mut c_void,
-  finalize_cb: napi_finalize,
-  finalize_hint: *mut c_void,
-) -> napi_status {
-  let env = check_env!(env);
-  // Replacing it does not finalize what was there: the addon still has it.
-  env.instance_data = Some(FinalizerEntry {
-    data,
-    finalize_cb,
-    finalize_hint,
-  });
-  Status::napi_ok
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_instance_data(env: napi_env, data: *mut *mut c_void) -> napi_status {
-  let env = check_env!(env);
-  check_arg!(env, data);
-  unsafe {
-    *data = env.instance_data.as_ref().map_or(ptr::null_mut(), |e| e.data);
-  }
-  Status::napi_ok
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_adjust_external_memory(
-  env: napi_env,
-  change_in_bytes: i64,
-  adjusted_value: *mut i64,
-) -> napi_status {
-  let env = check_env!(env);
-  env.external_memory = env.external_memory.saturating_add(change_in_bytes);
-  if !adjusted_value.is_null() {
-    unsafe { *adjusted_value = env.external_memory };
-  }
-  Status::napi_ok
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_version(env: napi_env, result: *mut u32) -> napi_status {
-  let env = check_env!(env);
-  check_arg!(env, result);
-  unsafe { *result = NAPI_VERSION };
   Status::napi_ok
 }
 

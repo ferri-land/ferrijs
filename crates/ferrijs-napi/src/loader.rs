@@ -14,7 +14,7 @@ use rquickjs::module::Declared;
 use rquickjs::{Ctx, Exception, Module, Object, Value, qjs};
 use rustc_hash::FxHashMap;
 
-use crate::env::{canonical_path, loaded_exports, new_env, remember_exports, with_handle_scope};
+use crate::env::{canonical_path, loaded_exports, remember_exports, run_addon};
 use crate::sys::{napi_addon_register_func, napi_module};
 
 thread_local! {
@@ -128,34 +128,6 @@ fn open_addon_library(canonical: &Path) -> Result<Arc<LoadedAddon>, String> {
   Ok(loaded)
 }
 
-/// Run the addon's initializer in an environment of its own.
-fn initialize<'js>(
-  ctx: &Ctx<'js>,
-  canonical: &Path,
-  addon: &LoadedAddon,
-  exports: &Value<'js>,
-) -> rquickjs::Result<Value<'js>> {
-  let env_box = new_env(ctx, canonical, addon.api_version)?;
-  let env = unsafe { env_box.get_mut() };
-  let raw_ctx = env.ctx;
-  let returned = unsafe {
-    with_handle_scope(env, |env| {
-      let exports_handle = env.push_value(qjs::JS_DupValue(raw_ctx, exports.as_raw()));
-      let returned = (addon.register)(env.as_napi_env(), exports_handle);
-      if qjs::JS_HasException(raw_ctx) {
-        return None;
-      }
-      Some(if returned.is_null() {
-        exports.clone()
-      } else {
-        let value = *returned.cast::<qjs::JSValue>();
-        Value::from_raw(ctx.clone(), qjs::JS_DupValue(raw_ctx, value))
-      })
-    })
-  };
-  returned.ok_or(rquickjs::Error::Exception)
-}
-
 /// Load a native `.node` addon into `ctx`'s realm (caching per-realm by canonical path)
 /// and return its exports value.
 ///
@@ -168,12 +140,13 @@ fn initialize<'js>(
 pub fn load_addon_value<'js>(ctx: &Ctx<'js>, path: &Path) -> rquickjs::Result<Value<'js>> {
   ferrijs_std::permissions::check_ffi(ctx, path)?;
   let canonical = canonical_path(ctx, path)?;
-  if let Some(exports) = loaded_exports(ctx, &canonical)? {
+  if let Some(exports) = loaded_exports(ctx, &canonical) {
     return Ok(exports);
   }
   let addon = open_addon_library(&canonical).map_err(|msg| Exception::throw_message(ctx, &msg))?;
-  let exports = initialize(ctx, &canonical, &addon, &Object::new(ctx.clone())?.into_value())?;
-  remember_exports(ctx, canonical, &exports)?;
+  let exports = Object::new(ctx.clone())?.into_value();
+  let exports = run_addon(ctx, &canonical, addon.api_version, Some(addon.register), &exports)?;
+  remember_exports(ctx, canonical, &exports);
   Ok(exports)
 }
 
@@ -210,7 +183,7 @@ pub fn dlopen<'js>(ctx: &Ctx<'js>, module: &Object<'js>, path: &Path, _flags: i3
   } else {
     Object::new(ctx.clone())?.into_value()
   };
-  let exports = initialize(ctx, &canonical, &addon, &exports)?;
+  let exports = run_addon(ctx, &canonical, addon.api_version, Some(addon.register), &exports)?;
   module.set("exports", exports)
 }
 
@@ -251,7 +224,16 @@ pub fn declare_addon_module<'js>(ctx: &Ctx<'js>, name: &str, path: &Path) -> rqu
 }
 
 macro_rules! define_napi_exports {
-  ($($sym:ident),* $(,)?) => {
+  (engine: $($engine:ident),*; host: $($host:ident),*;) => {
+    /// The engine's, by name alone: nothing here calls them.
+    #[allow(unsafe_code)]
+    mod engine {
+      // SAFETY: only their addresses are taken.
+      unsafe extern "C" {
+        $(pub fn $engine();)*
+      }
+    }
+
     /// Table referencing every exported `napi_*` / `node_api_*` / `uv_*` symbol so
     /// LTO and dead-stripping never remove symbols that `.node` addons resolve dynamically
     /// via `dlopen` (`-undefined dynamic_lookup` / `-Wl,--export-dynamic` / `GetProcAddress`).
@@ -259,14 +241,12 @@ macro_rules! define_napi_exports {
     pub fn ensure_symbols_exported() {
       use crate::async_work::*;
       use crate::buffer::*;
-      use crate::error::*;
-      use crate::function::*;
-      use crate::object::*;
-      use crate::value::*;
-      use crate::wrap::*;
+      use crate::callback::*;
+      use crate::sys::*;
 
       let symbols: &[*const ()] = &[
-        $($sym as *const (),)*
+        $(engine::$engine as *const (),)*
+        $($host as *const (),)*
       ];
       std::hint::black_box(symbols);
     }
@@ -282,7 +262,7 @@ macro_rules! define_napi_exports {
       target_env = "msvc",
       any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
-    const NAPI_MSVC_DRECTVE_BYTES: &[u8] = concat!($( " /EXPORT:", stringify!($sym), )* " ").as_bytes();
+    const NAPI_MSVC_DRECTVE_BYTES: &[u8] = concat!($( " /EXPORT:", stringify!($engine), )* $( " /EXPORT:", stringify!($host), )* " ").as_bytes();
 
     #[cfg(all(
       target_os = "windows",
@@ -304,173 +284,6 @@ macro_rules! define_napi_exports {
 }
 
 define_napi_exports!(
-  // Error & exception
-  napi_get_last_error_info,
-  napi_create_error,
-  napi_create_type_error,
-  napi_create_range_error,
-  node_api_create_syntax_error,
-  napi_throw,
-  napi_throw_error,
-  napi_throw_type_error,
-  napi_throw_range_error,
-  node_api_throw_syntax_error,
-  napi_is_error,
-  napi_is_exception_pending,
-  napi_get_and_clear_last_exception,
-  napi_fatal_error,
-  napi_fatal_exception,
-  // Primitives, strings, symbols, dates, bigints, coercions
-  napi_get_undefined,
-  napi_get_null,
-  napi_get_global,
-  napi_get_boolean,
-  napi_create_double,
-  napi_create_int32,
-  napi_create_uint32,
-  napi_create_int64,
-  napi_create_string_latin1,
-  napi_create_string_utf8,
-  napi_create_string_utf16,
-  node_api_create_external_string_latin1,
-  node_api_create_external_string_utf16,
-  node_api_create_property_key_utf8,
-  node_api_create_property_key_latin1,
-  node_api_create_property_key_utf16,
-  napi_create_symbol,
-  node_api_symbol_for,
-  napi_typeof,
-  napi_get_value_double,
-  napi_get_value_int32,
-  napi_get_value_uint32,
-  napi_get_value_int64,
-  napi_get_value_bool,
-  napi_get_value_string_latin1,
-  napi_get_value_string_utf8,
-  napi_get_value_string_utf16,
-  napi_coerce_to_bool,
-  napi_coerce_to_number,
-  napi_coerce_to_object,
-  napi_coerce_to_string,
-  napi_strict_equals,
-  napi_instanceof,
-  napi_create_date,
-  napi_is_date,
-  napi_get_date_value,
-  napi_create_bigint_int64,
-  napi_create_bigint_uint64,
-  napi_create_bigint_words,
-  napi_get_value_bigint_int64,
-  napi_get_value_bigint_uint64,
-  napi_get_value_bigint_words,
-  napi_run_script,
-  // Objects, arrays, properties, freeze/seal, type tags
-  napi_create_object,
-  node_api_create_object_with_properties,
-  napi_create_array,
-  napi_create_array_with_length,
-  napi_is_array,
-  napi_get_array_length,
-  napi_get_prototype,
-  node_api_set_prototype,
-  napi_get_property_names,
-  napi_get_all_property_names,
-  napi_set_property,
-  napi_has_property,
-  napi_get_property,
-  napi_delete_property,
-  napi_has_own_property,
-  napi_set_named_property,
-  napi_has_named_property,
-  napi_get_named_property,
-  napi_set_element,
-  napi_has_element,
-  napi_get_element,
-  napi_delete_element,
-  napi_define_properties,
-  napi_object_freeze,
-  napi_object_seal,
-  napi_type_tag_object,
-  napi_check_object_type_tag,
-  // Functions, classes, callbacks
-  napi_create_function,
-  napi_define_class,
-  napi_get_cb_info,
-  napi_get_new_target,
-  napi_call_function,
-  napi_new_instance,
-  napi_async_init,
-  napi_async_destroy,
-  napi_make_callback,
-  napi_open_callback_scope,
-  napi_close_callback_scope,
-  // Wrap, external, references, handle scopes, finalizers
-  napi_wrap,
-  napi_unwrap,
-  napi_remove_wrap,
-  napi_add_finalizer,
-  node_api_post_finalizer,
-  napi_create_external,
-  napi_get_value_external,
-  napi_create_reference,
-  napi_delete_reference,
-  napi_reference_ref,
-  napi_reference_unref,
-  napi_get_reference_value,
-  napi_open_handle_scope,
-  napi_close_handle_scope,
-  napi_open_escapable_handle_scope,
-  napi_close_escapable_handle_scope,
-  napi_escape_handle,
-  // Buffers, ArrayBuffers, TypedArrays, DataViews
-  napi_is_arraybuffer,
-  node_api_is_sharedarraybuffer,
-  node_api_create_sharedarraybuffer,
-  node_api_create_external_sharedarraybuffer,
-  napi_create_arraybuffer,
-  napi_create_external_arraybuffer,
-  napi_get_arraybuffer_info,
-  napi_detach_arraybuffer,
-  napi_is_detached_arraybuffer,
-  napi_create_buffer,
-  napi_create_buffer_copy,
-  napi_create_external_buffer,
-  node_api_create_buffer_from_arraybuffer,
-  napi_is_buffer,
-  napi_get_buffer_info,
-  napi_is_typedarray,
-  napi_create_typedarray,
-  napi_get_typedarray_info,
-  napi_is_dataview,
-  napi_create_dataview,
-  napi_get_dataview_info,
-  // Promises, AsyncWork, ThreadsafeFunction, lifecycle, version
-  napi_create_promise,
-  napi_resolve_deferred,
-  napi_reject_deferred,
-  napi_is_promise,
-  napi_create_async_work,
-  napi_delete_async_work,
-  napi_queue_async_work,
-  napi_cancel_async_work,
-  napi_create_threadsafe_function,
-  napi_get_threadsafe_function_context,
-  napi_call_threadsafe_function,
-  napi_acquire_threadsafe_function,
-  napi_release_threadsafe_function,
-  napi_ref_threadsafe_function,
-  napi_unref_threadsafe_function,
-  napi_add_env_cleanup_hook,
-  napi_remove_env_cleanup_hook,
-  napi_add_async_cleanup_hook,
-  napi_remove_async_cleanup_hook,
-  napi_set_instance_data,
-  napi_get_instance_data,
-  napi_adjust_external_memory,
-  napi_get_version,
-  napi_get_node_version,
-  node_api_get_module_file_name,
-  napi_get_uv_event_loop,
-  uv_run,
-  napi_module_register,
+  engine: napi_get_last_error_info, napi_create_error, napi_create_type_error, napi_create_range_error, node_api_create_syntax_error, napi_throw, napi_throw_error, napi_throw_type_error, napi_throw_range_error, node_api_throw_syntax_error, napi_is_error, napi_is_exception_pending, napi_get_and_clear_last_exception, napi_get_undefined, napi_get_null, napi_get_global, napi_get_boolean, napi_create_double, napi_create_int32, napi_create_uint32, napi_create_int64, napi_create_string_latin1, napi_create_string_utf8, napi_create_string_utf16, node_api_create_external_string_latin1, node_api_create_external_string_utf16, node_api_create_property_key_utf8, node_api_create_property_key_latin1, node_api_create_property_key_utf16, napi_create_symbol, node_api_symbol_for, napi_typeof, napi_get_value_double, napi_get_value_int32, napi_get_value_uint32, napi_get_value_int64, napi_get_value_bool, napi_get_value_string_latin1, napi_get_value_string_utf8, napi_get_value_string_utf16, napi_coerce_to_bool, napi_coerce_to_number, napi_coerce_to_object, napi_coerce_to_string, napi_strict_equals, napi_instanceof, napi_create_date, napi_is_date, napi_get_date_value, napi_create_bigint_int64, napi_create_bigint_uint64, napi_create_bigint_words, napi_get_value_bigint_int64, napi_get_value_bigint_uint64, napi_get_value_bigint_words, napi_run_script, napi_create_object, node_api_create_object_with_properties, napi_create_array, napi_create_array_with_length, napi_is_array, napi_get_array_length, napi_get_prototype, node_api_set_prototype, napi_get_property_names, napi_get_all_property_names, napi_set_property, napi_has_property, napi_get_property, napi_delete_property, napi_has_own_property, napi_set_named_property, napi_has_named_property, napi_get_named_property, napi_set_element, napi_has_element, napi_get_element, napi_delete_element, napi_define_properties, napi_object_freeze, napi_object_seal, napi_type_tag_object, napi_check_object_type_tag, napi_create_function, napi_define_class, napi_get_cb_info, napi_get_new_target, napi_new_instance, napi_wrap, napi_unwrap, napi_remove_wrap, napi_add_finalizer, node_api_post_finalizer, napi_create_external, napi_get_value_external, napi_create_reference, napi_delete_reference, napi_reference_ref, napi_reference_unref, napi_get_reference_value, napi_open_escapable_handle_scope, napi_close_escapable_handle_scope, napi_escape_handle, napi_is_arraybuffer, node_api_is_sharedarraybuffer, node_api_create_sharedarraybuffer, node_api_create_external_sharedarraybuffer, napi_get_arraybuffer_info, napi_detach_arraybuffer, napi_is_detached_arraybuffer, napi_is_typedarray, napi_create_typedarray, napi_is_dataview, napi_create_dataview, napi_get_dataview_info, napi_create_promise, napi_resolve_deferred, napi_reject_deferred, napi_is_promise, napi_set_instance_data, napi_get_instance_data, napi_adjust_external_memory, napi_get_version;
+  host: napi_open_handle_scope, napi_close_handle_scope, napi_call_function, napi_create_arraybuffer, napi_create_external_arraybuffer, napi_get_typedarray_info, napi_fatal_error, napi_fatal_exception, napi_async_init, napi_async_destroy, napi_make_callback, napi_open_callback_scope, napi_close_callback_scope, napi_create_buffer, napi_create_buffer_copy, napi_create_external_buffer, node_api_create_buffer_from_arraybuffer, napi_is_buffer, napi_get_buffer_info, napi_create_async_work, napi_delete_async_work, napi_queue_async_work, napi_cancel_async_work, napi_create_threadsafe_function, napi_get_threadsafe_function_context, napi_call_threadsafe_function, napi_acquire_threadsafe_function, napi_release_threadsafe_function, napi_ref_threadsafe_function, napi_unref_threadsafe_function, napi_add_env_cleanup_hook, napi_remove_env_cleanup_hook, napi_add_async_cleanup_hook, napi_remove_async_cleanup_hook, napi_get_node_version, node_api_get_module_file_name, napi_get_uv_event_loop, uv_run, napi_module_register;
 );

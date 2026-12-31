@@ -628,6 +628,37 @@ async fn c_napi_addon_exercises_core_surface_via_require_and_dlopen() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_addon_keeps_a_run_going_only_while_it_has_work() {
+  let addon = compiled_c_addon();
+  let dir = addon.parent().expect("parent");
+  let options = || RunOptions {
+    timeout: Some(std::time::Duration::from_secs(5)),
+    ..RunOptions::default().until_idle()
+  };
+  for (left_behind, printed) in [
+    ("", vec![]),
+    ("a.asyncSquare(7).then((n) => console.log(n));", vec!["49"]),
+    (
+      "a.streamTsfn(2, () => console.log('called'));",
+      vec!["called", "called"],
+    ),
+  ] {
+    let rt = Runtime::builder()
+      .permissions(Permissions::none().allow_ffi([dir]).allow_read([dir]))
+      .build()
+      .await
+      .expect("runtime");
+    let source = format!("const a = require(args[0]); {left_behind} return 'answered'");
+    let run = rt
+      .eval_script(&source, &[serde_json::json!(addon.to_string_lossy())], options())
+      .await;
+    let lines: Vec<_> = run.console.iter().map(|entry| entry.message.as_str()).collect();
+    assert_eq!(lines, printed, "{left_behind}");
+    assert_eq!(run.result.expect("ends by itself"), serde_json::json!("answered"));
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn c_napi_addon_loads_as_es_module_and_via_create_require_and_reloads_across_realms() {
   let addon = compiled_c_addon();
   let dir = addon.parent().expect("parent");

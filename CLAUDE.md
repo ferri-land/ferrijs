@@ -26,7 +26,7 @@ ferrijs-bundle       oxc + oxc_resolver -> bytecode, BytecodeCache
 ferrijs-cli          `ferrijs run` / `ferrijs eval`
 ferrijs-macros       the attributes that make a Rust type a script's class
 ferrijs-intl         ECMA-402 `Intl` on ICU4X, behind the `intl` feature
-ferrijs-napi         Node-API engine for native addons
+ferrijs-napi         loader, threads and Buffer of native addons; the rest of Node-API is the engine's
 ferrijs-serde        serde over a script's values
 ferrijs-test         test and expect for JS; ferrijs-test-runner runs them (no JS), ferrijs-expect the matchers
 ```

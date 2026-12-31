@@ -47,6 +47,8 @@ println!("{:?} in {}ms", run.result, run.duration_ms);
   allows); `require()` for the CommonJS
   spelling; `process` with `env`, `cwd()`, `hrtime`, `nextTick`,
   `permission.has()` and `permission.drop()`.
+- **`WebAssembly`**, with the `webassembly` feature: version 2.0 without SIMD,
+  interpreted, under the realm's memory limit and deadline.
 - **`Intl`**, with the `intl` feature: `Collator`, `NumberFormat`,
   `DateTimeFormat` (IANA time zones, every CLDR calendar ICU4X has),
   `PluralRules`, `RelativeTimeFormat`, `ListFormat`, `DisplayNames`,
@@ -89,7 +91,7 @@ Java's stack-inspection model was removed) are in
 | `ferrijs-bundle`      | `oxc` + `oxc_resolver` to bytecode, cached on disk under an ABI tag |
 | `ferrijs-cli`         | `ferrijs run file.ts --allow-net api.example.com`                  |
 | `ferrijs-macros`      | `#[ferrijs::class]`, `methods` and `mixin`, reached through `ferrijs` |
-| `ferrijs-napi`        | the Node-API engine that loads native `.node` addons               |
+| `ferrijs-napi`        | loads native `.node` addons, over the engine's Node-API            |
 | `ferrijs-serde`       | serde over a script's values                                       |
 | `ferrijs-test`        | Playwright's `test` and `expect` for TypeScript and JavaScript     |
 | `ferrijs-test-runner` | what runs them: workers, fixtures, retries, reporters; no JavaScript |

@@ -100,6 +100,7 @@ all the default ones it is 19.5 MB.
 | `brotli` | that codec in `node:zlib`; gzip and deflate are always there | 1.1 MB |
 | `zstd` | that codec in `node:zlib` | 0.5 MB |
 | `napi` | native addons, still under the `ffi` grant | 0.2 MB |
+| `webassembly` | `WebAssembly` 2.0 without SIMD, interpreted; not on by default | 0.1 MB |
 | `intl` | `Intl`, with the locale data in the binary; not on by default | |
 
 What a realm is refused while it runs is in the program all the same:

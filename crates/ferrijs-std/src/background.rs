@@ -170,15 +170,20 @@ pub fn start<'js>(ctx: &Ctx<'js>, future: impl Future<Output = ()> + 'js) {
 /// Run `future` without keeping the realm busy. In a realm whose loop polls no
 /// background set it is an ordinary one.
 pub fn spawn<'js>(ctx: &Ctx<'js>, future: impl Future<Output = ()> + 'js) {
+  listen(ctx, framed(ctx, future));
+}
+
+/// The same for what serves the whole realm, and so belongs to no frame of a script.
+pub fn listen<'js>(ctx: &Ctx<'js>, future: impl Future<Output = ()> + 'js) {
   let background = ctx.userdata::<Background<'js>>().map(|background| background.clone());
   let Some(background) = background else {
-    start(ctx, future);
+    ctx.spawn(future);
     return;
   };
   // Tokio gives a task so much I/O a turn, and all of these are one task: the
   // first few would use it up and the rest wait. The set takes turns itself,
   // and lets the realm's thread go in between.
-  let future = tokio::task::unconstrained(framed(ctx, future));
+  let future = tokio::task::unconstrained(future);
   background.0.added.borrow_mut().push(Box::pin(future));
   background.0.any.set(true);
   // The loop looks again when an ordinary future finishes, and this one does
