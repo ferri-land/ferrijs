@@ -8,6 +8,12 @@
   no `process.stdin`, and the program is 3.8 MB smaller.
 - **`fetch-classes` has `Headers`, `Request` and `Response` without the HTTP client.** A
   host that had `fetch` for those alone, and called `without_fetch`, can take it instead.
+- **`WebAssembly`**, with the feature `webassembly`: version 2.0 without SIMD, interpreted.
+  Its memory counts against the realm's, and its loops end with the deadline.
+  `Builder::without_webassembly` and `strict` leave it out of a realm.
+- **Node-API is the engine's own.** `ferrijs-napi` has the loader of addons, their threads
+  and Node's `Buffer`, and no longer the other functions as Rust items.
+- **Cached bytecode of 0.15 is not read.** The cache tells by its tag and compiles again.
 
 ## 0.14 to 0.15
 
