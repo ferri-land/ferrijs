@@ -230,7 +230,7 @@ async fn live(config: Config, workers: Workers, console: Arc<ConsoleSlot>, order
   let code = tokio::select! {
     biased;
     () = stop.asked() => 1,
-    code = run(&realm, entry, loader, &events, &exited) => code,
+    code = run(&realm, entry, loader, &events, &exited, stop) => code,
   };
   let is_stopped = stop.is_asked();
   realm.close().await;
@@ -238,7 +238,14 @@ async fn live(config: Config, workers: Workers, console: Arc<ConsoleSlot>, order
 }
 
 /// Run its script to the end, and tell its `process` of that.
-async fn run(realm: &Runtime, entry: Entry, loader: Option<Loader>, events: &Events, exited: &OnceLock<i32>) -> i32 {
+async fn run(
+  realm: &Runtime,
+  entry: Entry,
+  loader: Option<Loader>,
+  events: &Events,
+  exited: &OnceLock<i32>,
+  stop: &Stop,
+) -> i32 {
   let done = match entry {
     Entry::File(file) => run_file(realm, file, loader).await,
     Entry::Script(source) => run_script(realm, &source).await,
@@ -257,6 +264,8 @@ async fn run(realm: &Runtime, entry: Entry, loader: Option<Loader>, events: &Eve
   }
   match ended {
     Ok(code) => code,
+    // It was asked for after `live` looked, and what failed is the halt that came of it.
+    Err(_) if stop.is_asked() => 1,
     Err(error) => {
       // Whatever a script threw was told of as it was thrown.
       let (message, code) = if error.kind == ScriptErrorKind::MemoryLimit {
