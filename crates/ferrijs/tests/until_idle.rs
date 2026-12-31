@@ -75,11 +75,11 @@ async fn the_budget_covers_what_the_run_waits_for() {
 #[tokio::test]
 async fn a_handle_restarts_and_clears_by_number() {
   let run = run(
-    "const order = []; const later = setTimeout(() => order.push('restarted'), 20);
-     setTimeout(() => later.refresh().unref().ref(), 10); setTimeout(() => order.push('between'), 24);
+    "const order = []; const later = setTimeout(() => order.push('restarted'), 200);
+     setTimeout(() => later.refresh().unref().ref(), 100); setTimeout(() => order.push('between'), 250);
      clearTimeout(+setTimeout(() => order.push('cleared'), 1)); clearTimeout(String(+setTimeout(() => order.push('cleared'), 1)));
      setTimeout(() => order.push('closed'), 1).close(); clearTimeout(12345); clearTimeout({}); clearTimeout(null);
-     await new Promise((done) => setTimeout(done, 60)); return order",
+     await new Promise((done) => setTimeout(done, 600)); return order",
   )
   .await;
   assert_eq!(run.result.expect("run"), json!(["between", "restarted"]));
