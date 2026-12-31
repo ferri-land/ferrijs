@@ -1,7 +1,7 @@
 # ferrijs-std
 
 Node's modules and the web platform's globals for the
-[ferrijs](https://github.com/salamaashoush/ferrijs) runtime.
+[ferrijs](https://github.com/ferri-land/ferrijs) runtime.
 
 ## What a host installs
 

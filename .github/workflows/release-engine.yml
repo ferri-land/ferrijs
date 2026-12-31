@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: salamaashoush/rquickjs
+          repository: ferri-land/rquickjs
           ref: ferrijs-${{ github.ref_name }}
           submodules: true
       - uses: dtolnay/rust-toolchain@stable
